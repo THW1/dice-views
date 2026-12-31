@@ -25,6 +25,7 @@ import { Sound } from './sound.js';
 import { SKINS } from './skins.js';
 import { BadSet, readSet, pack, encode, decode, faceText, tally } from './sets.js';
 import { Editor } from './editor.js';
+import { sign, side } from './signs.js';
 import { el, copyLink } from './dom.js';
 import { LANGUAGES, language, setLanguage, t, manual } from './texts.js';
 
@@ -37,9 +38,10 @@ const colour = (e, group) => { e.style.setProperty('--c', `var(--g${group})`); r
 // --- stored data ---------------------------------------------------------------------------------
 
 const readable = (text, own) => { try { return format(parse(text, own)); } catch { return null; } };
+let written = null;                          // what this tab last read or wrote
 function load() {
   let raw = null;
-  try { raw = JSON.parse(localStorage.getItem(KEY)); } catch { /* no or broken storage: start fresh */ }
+  try { written = localStorage.getItem(KEY); raw = JSON.parse(written); } catch { /* no or broken storage: start fresh */ }
   const list = x => (Array.isArray(x) ? x : []);
   const sets = list(raw?.sets).flatMap(s => { try { return [readSet(s)]; } catch { return []; } }), ownOf = name => sets.find(s => s.name === name)?.dice;
   return {
@@ -57,7 +59,10 @@ function load() {
 // Depends: site/core.js::parse, site/core.js::format
 // Invariant: a change of the notation keeps the old one readable; entries that cannot be read are dropped silently.
 const store = load();
-function keep() { try { localStorage.setItem(KEY, JSON.stringify({ v: 1, ...store, sets: store.sets.map(pack) })); } catch { /* holds until the page is closed */ } }
+function keep() {
+  const text = JSON.stringify({ v: 1, ...store, sets: store.sets.map(pack) });
+  try { localStorage.setItem(KEY, text); written = text; } catch { /* holds until the page is closed */ }
+}
 
 // --- state ---------------------------------------------------------------------------------------
 
@@ -108,13 +113,33 @@ function chooseSet(set) { store.set = set?.name ?? null; showOwn = !!set; tidyGr
 let edited = false;
 const editor = new Editor($('ownDialog'), store.sets, {
   active,
-  use: (set, text) => { chooseSet(set); if (text) use({ text }); },
-  edited: () => { edited = true; dice = null; store.text = format(groups) || store.text; keep(); },
+  use: (set, text) => { forgetLink(); chooseSet(set); if (text) use({ text }); },
+  edited: () => { edited = true; dice = null; reserved = ''; store.text = format(groups) || store.text; keep(); },
   renamed: (set, from, to) => { for (const s of store.saved) if (s.set === set.name) s.text = s.text.replaceAll(`[${from}]`, () => `[${to}]`); },
   renamedSet: (from, to) => { if (store.set === from) store.set = to; for (const s of store.saved) if (s.set === from) s.set = to; },
+  removed: set => { store.saved = store.saved.filter(s => s.set !== set.name); },
   link: code => addressOf('', code),
-  onClose: () => { if (edited) { edited = false; tidyGroups(); } },
+  onClose: () => { forgetLink(); if (edited) { edited = false; tidyGroups(); } },
 });
+// CTX: Each tab writes everything it knows. Without this an old tab would undo a set designed in another one.
+// Depends: site/app.js::load, site/app.js::keep
+// Invariant: not during a throw or while the designer is open; both hold on to the dice of the sets.
+function takeOver() {
+  let now = null;
+  try { now = localStorage.getItem(KEY); } catch { return; }
+  if (now === null || now === written || busy || $('ownDialog').open) return;
+  const fresh = load(), text = format(groups), same = JSON.stringify(fresh.sets) === JSON.stringify(store.sets);
+  Object.assign(store, { saved: fresh.saved, last: fresh.last });
+  if (same) { show(); return; }
+  store.sets.splice(0, store.sets.length, ...fresh.sets);
+  if (!active()) store.set = fresh.set;
+  try { groups = parse(text, own()); } catch { store.set = fresh.set; groups = parse(fresh.text, own()); }
+  selected = 0; reserved = '';
+  changed();
+}
+// Once a set from a link is decided on, the address must not offer it again on every reload.
+function forgetLink() { if (location.hash.includes('~')) history.replaceState(null, '', location.pathname + location.search); }
+
 // A link to a throw, to a set, or to a throw together with the set it needs.
 const addressOf = (text, code) => `${location.origin}${location.pathname}#${encodeURI(text.replaceAll('; ', ';')).replace(/[[\]']/g, c => `%${c.charCodeAt(0).toString(16)}`)}${code ? `~${code}` : ''}`;
 
@@ -227,7 +252,7 @@ function rows(result) {
     const numbers = el('div', { className: 'numbers' }, ...g.dice.map(d => {
       const state = d.held ? 'held' : d.out ? 'leftOut' : d.counts ? null : 'dropped';
       const b = el('button', { title: t('numberTitle'), className: `${d.held ? 'held' : d.counts ? '' : 'no'}${d.wave ? ' more' : ''}`, onclick: () => toggle(d.id, 'out') },
-        `${d.sign < 0 ? '−' : ''}${d.own ? faceText(d.own.faces[d.value - 1]) || ' ' : d.value}`, el('small', { textContent: d.own?.name ?? name(d.sides) }));
+        ...(d.own ? [...(d.sign < 0 ? ['−'] : []), ...side(d.own.faces[d.value - 1])] : [signed(d.sign * d.value)]), el('small', { textContent: d.own?.name ?? name(d.sides) }));
       b.dataset.id = d.id;
       b.setAttribute('aria-label', dieText(d) + (state ? `, ${t(state)}` : ''));
       b.setAttribute('aria-keyshortcuts', 'h');
@@ -237,7 +262,7 @@ function rows(result) {
     if (g.mod) numbers.append(el('span', { textContent: g.mod < 0 ? `− ${-g.mod}` : `+ ${g.mod}` }));
     return colour(el('div', { className: 'row' }, el('span', { className: 'mark', textContent: MARKS[i] }), numbers, el('div', { className: 'total' },
       ...(g.sum === null && g.symbols.length ? [] : [el('span', { className: 'sum', textContent: g.sum === null ? '–' : signed(g.sum) })]),
-      ...(g.symbols.length ? [el('span', { className: 'tally' }, ...tally(g.symbols).map(textContent => el('span', { textContent })))] : []))), i);
+      ...(g.symbols.length ? [el('span', { className: 'tally' }, ...g.symbols.map(([s, n]) => el('span', {}, sign(s), ` ${signed(n)}`)))] : []))), i);
   });
 }
 
@@ -431,6 +456,7 @@ function onShake({ type, force }) {
     note = null; show();
   } else if (stopRattle) {
     stopRattle(); stopRattle = null;
+    if (document.querySelector('dialog[open]')) { lay(); show(); return; }     // opened while shaking
     const a = (Math.random() - 0.5) * 1.2;
     roll({ dir: [Math.sin(a), -Math.cos(a)], force });
   }
@@ -520,7 +546,8 @@ $('sound').onclick = () => {
   sound.context?.resume().then(() => sound.throw({ hits: [{ at: 0, kind: 'die', strength: 0.8 }, { at: 1, kind: 'wood', strength: 0.7 }, { at: 2, kind: 'felt', strength: 0.7 }], count: 3 }, 0.24), () => {});
 };
 for (const type of ['pointerup', 'click', 'keydown']) addEventListener(type, () => sound.unlock(), true);
-addEventListener('visibilitychange', () => { if (document.hidden) sound.sleep(); }, true);
+addEventListener('visibilitychange', () => { if (document.hidden) sound.sleep(); else takeOver(); }, true);
+addEventListener('storage', e => { if (e.key === KEY) takeOver(); });
 $('text').oninput = () => readText(true);
 $('text').onchange = () => readText();
 $('text').onkeydown = e => { if (e.key === 'Enter') { e.currentTarget.blur(); tapRoll(); } };

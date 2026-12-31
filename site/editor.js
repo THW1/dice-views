@@ -11,7 +11,8 @@
 // Related:     sets.js (rules and form), app.js (keeps the sets, throws)
 // Tests:       tools/test_page.py
 // === END CONTEXT ===
-import { SHAPES, MAX_DICE, MAX_SETS, MAX_SET_NAME, PALETTE, COLOURS, BadSet, symbolsOf, dieName, setName, same, freeName, blank, faceText, inkFor, pack, readFile, encode, equal } from './sets.js';
+import { SHAPES, MAX_DICE, MAX_SETS, MAX_SET_NAME, MAX_NAME, PALETTE, COLOURS, BadSet, symbolsOf, dieName, setName, same, freeName, blank, faceText, inkFor, pack, readFile, encode, equal } from './sets.js';
+import { sign, side } from './signs.js';
 import { el, copyLink } from './dom.js';
 import { t } from './texts.js';
 
@@ -19,7 +20,7 @@ const MAX_FILE = 100000;                     // bytes; the largest possible set 
 
 export class Editor {
   // sets: the list itself, changed in place. use(set | null, text) puts a set to use, edited() stores a change,
-  // renamed(set, from, to) and renamedSet(from, to) keep written throws valid, link(code) makes an address.
+  // renamed(set, from, to) and renamedSet(from, to) and removed(set) keep saved throws valid, link(code) makes an address.
   constructor(dialog, sets, hooks) {
     Object.assign(this, { dialog, sets, ...hooks });
     this.box = dialog.querySelector('.view');
@@ -99,9 +100,9 @@ export class Editor {
 
   // --- one set -----------------------------------------------------------------------------------------
   // A text field for a name; `others` are the names it must differ from, `take` gets a good new one.
-  nameField(label, value, tidy, others, take) {
+  nameField(label, value, maxLength, tidy, others, take) {
     const wrong = el('span', { className: 'alarm', hidden: true, textContent: t('nameTaken') });
-    const field = el('input', { value, maxLength: 24, autocomplete: 'off', oninput: () => {
+    const field = el('input', { value, maxLength, autocomplete: 'off', oninput: () => {
       const name = tidy(field.value), good = name && !others().some(o => same(o, name));
       wrong.hidden = !!good; field.setAttribute('aria-invalid', !good);
       if (good) { take(name); this.edited(); }
@@ -110,7 +111,7 @@ export class Editor {
   }
 
   shape(die, face) {
-    const s = el('span', { className: `shape d${die.sides}`, textContent: faceText(face) || ' ' });
+    const s = el('span', { className: `shape d${die.sides}` }, el('span', {}, ...side(face)));
     s.style.background = die.colour ?? 'var(--g0)'; s.style.color = die.colour ? inkFor(die.colour) : 'var(--on)';
     return s;
   }
@@ -126,13 +127,13 @@ export class Editor {
     const chips = el('div', { className: 'chips' }, ...set.dice.map(d => this.pressed(this.button(d.name, () => { this.die = d; this.side = 0; this.draw(); }), d === die)),
       this.button(t('addDie'), () => { this.addDie(set); this.draw(); }, { disabled: set.dice.length >= MAX_DICE }));
     return [
-      this.nameField(t('setNameLabel'), set.name, setName, () => this.sets.filter(s => s !== set).map(s => s.name), name => { const old = set.name; set.name = name; this.renamedSet(old, name); }),
+      this.nameField(t('setNameLabel'), set.name, MAX_SET_NAME, setName, () => this.sets.filter(s => s !== set).map(s => s.name), name => { const old = set.name; set.name = name; this.renamedSet(old, name); }),
       chips,
       ...(die ? this.dieView(sure) : []),
       el('div', { className: 'end' },
         this.button(t('saveFile'), () => this.saveFile()),
         this.button(t('link'), e => copyLink(this.link(encode(set)), e.currentTarget, t('copied'))),
-        sure(t('removeSet'), () => { this.sets.splice(this.sets.indexOf(set), 1); if (!this.active()) this.use(null); this.edited(); this.open(); }),
+        sure(t('removeSet'), () => { this.sets.splice(this.sets.indexOf(set), 1); this.removed(set); if (!this.active()) this.use(null); this.edited(); this.open(); }),
         this.button(t('done'), () => this.dialog.close(), { className: 'roll' })),
     ];
   }
@@ -156,7 +157,7 @@ export class Editor {
       return b;
     };
     return [
-      this.nameField(t('dieNameLabel'), die.name, dieName, () => set.dice.filter(d => d !== die).map(d => d.name), name => {
+      this.nameField(t('dieNameLabel'), die.name, MAX_NAME, dieName, () => set.dice.filter(d => d !== die).map(d => d.name), name => {
         const old = die.name; die.name = name; this.renamed(set, old, name);
         this.box.querySelector('.chips').children[set.dice.indexOf(die)].textContent = name;
       }),
@@ -170,7 +171,7 @@ export class Editor {
         el('div', { className: 'number' }, el('span', { textContent: t('points') }), this.button('−', step(-1), { ariaLabel: t('pointsLess') }),
           el('output', { textContent: face().v === null ? t('noNumber') : String(face().v).replace('-', '−') }), this.button('+', step(1), { ariaLabel: t('pointsMore') }),
           this.button(t('clearSide'), () => { die.faces[this.side] = blank(); redraw(); }))),
-      el('div', { className: 'palette' }, ...PALETTE.map(s => this.button(faceText({ s: [s] }), () => put(s)))),
+      el('div', { className: 'palette' }, ...PALETTE.map(s => el('button', { onclick: () => put(s) }, sign(s)))),
       el('p', { className: 'soft', textContent: t('sideHelp') }),
       el('div', {}, sure(t('removeDie'), () => { set.dice.splice(set.dice.indexOf(die), 1); this.die = set.dice[0]; this.side = 0; redraw(); })),
     ];

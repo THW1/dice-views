@@ -11,6 +11,7 @@ site/index.html      page, styles, security policy
 site/app.js          state, controls, one throw from tap to sum, full screen
 site/core.js         rules: written throws, drawing values, keep, sums (no browser code)
 site/sets.js         own dice: checks, packed form for storage, file and link (no browser code)
+site/signs.js        draws symbols evenly, on the dice and in the page
 site/editor.js       dialog with the designer of own dice
 site/dom.js          helper for page elements
 site/shapes.js       geometry and numbering of the dice (no browser code)
@@ -43,6 +44,8 @@ Only links that the imports do not show:
 - site/core.js::draw → site/app.js::toggle, site/app.js::playWaves, site/tray.js::set: id, chain and wave of the dice
 - site/editor.js::setView → site/app.js::tidyGroups: the designer changes the dice that throws point to, in place
 - site/sets.js::pack, site/sets.js::readSet: form of stored sets, files and links in the hands of users; version 1 must stay readable
+- site/signs.js::sign → site/index.html: class sign must name the font that signs.js measures
+- site/app.js::keep → site/app.js::takeOver: several tabs share one storage
 - site/app.js::cover → site/tray.js::setFrame, site/tray.js::setPanel: heights in px of the bars in site/index.html
 - site/app.js::useSkin → site/tray.js::setSkin, site/sound.js::setSkin, site/index.html: one skin for picture, sound and page (custom properties)
 - site/skins.js::SKINS → site/lang/en.js, site/lang/de.js: names of the skins, keys skin_<id>

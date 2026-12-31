@@ -17,8 +17,8 @@
 // Tests:       node --test tools/test_sets.js
 // === END CONTEXT ===
 export const SHAPES = [4, 6, 8, 10, 12, 20];
-export const MAX_DICE = 12, MAX_SETS = 20, MAX_SET_NAME = 24;
-const MAX_SYMBOLS = 2, MAX_NAME = 16, MAX_POINTS = 999;
+export const MAX_DICE = 12, MAX_SETS = 20, MAX_SET_NAME = 24, MAX_NAME = 16;
+const MAX_SYMBOLS = 2, MAX_POINTS = 999;
 
 export const PALETTE = [...'⚔☠★☆✦✚✖✔●○◆◇▲△▼▽■□♥♦♣♠☀☾❄⚙⚖♛♞⚑∞+−!?'];
 export const COLOURS = ['#2e7d4f', '#e3c21f', '#5b2a86', '#a3161f', '#4aa3df', '#d9731a', '#efe6d2', '#1b1b1f'];
@@ -46,9 +46,9 @@ export function freeName(name, others, max = MAX_NAME) {
 }
 
 export const blank = () => ({ s: [], v: null });
-const show = s => (/^\p{Emoji}$/u.test(s) ? `${s}\uFE0E` : s);
+export const show = s => (/^\p{Emoji}$/u.test(s) ? `${s}\uFE0E` : s);
 export const faceText = f => (f.s.length ? f.s.map(show).join('') : f.v === null ? '' : String(f.v).replace('-', '−'));
-export const tally = symbols => symbols.map(([s, n]) => `${show(s)} ${String(n).replace('-', '−')}`);
+export const tally = symbols => symbols.map(([s, n]) => `${show(s)} ${String(n).replace('-', '−')}`);       // as plain text
 
 // Black or white, whichever reads better on `colour`; the worst case is 4.58 to 1.
 export function inkFor(colour) {

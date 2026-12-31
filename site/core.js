@@ -36,23 +36,24 @@ const bodies = groups => groups.reduce((s, g) => s + g.terms.reduce((t, x) => t 
 // `own`: the dice of the set in use, for terms such as 2[Courage].
 export function parse(text, own = []) {
   const names = [];                        // taken out first, as they may contain blanks, + and -
+  const named = x => x.replace(/\[(\d+)\]/g, (_, i) => `[${names[i]}]`);
   const parts = text.replace(/\[([^\]]*)\]/g, (_, x) => `[${names.push(x.trim()) - 1}]`).toLowerCase().replace(/\s+/g, '').replace(/[−–]/g, '-').split(';').filter(Boolean);
   if (parts.length > MAX_GROUPS) throw new Problem('tooManyGroups', { max: MAX_GROUPS });
   const groups = parts.map(part => {
     const group = { terms: [], mod: 0 };
     const pieces = part.match(/[+-]?[^+-]+/g) || [];
-    if (pieces.join('') !== part) throw new Problem('notUnderstood', { part });
+    if (pieces.join('') !== part) throw new Problem('notUnderstood', { part: named(part) });
     for (const piece of pieces) {
-      const sayer = piece.replace(/\[(\d+)\]/, (_, i) => `[${names[i]}]`), o = /^([+-]?)(\d{0,3})\[(\d+)\]$/.exec(piece);
+      const o = /^([+-]?)(\d{0,3})\[(\d+)\]$/.exec(piece);
       if (o) {
         const die = own.find(d => same(d.name, names[o[3]])), n = o[2] === '' ? 1 : +o[2];
         if (!die) throw new Problem('noSuchOwn', { die: names[o[3]] });
-        if (n < 1) throw new Problem('notUnderstood', { part: sayer });
+        if (n < 1) throw new Problem('notUnderstood', { part: named(piece) });
         group.terms.push({ n, sides: die.sides, sign: o[1] === '-' ? -1 : 1, explode: false, keep: null, own: die });
         continue;
       }
       const m = /^([+-]?)(?:(\d{0,3})[dw](\d{1,3}|%)(!?)(?:k([hl]?)(\d{0,2}))?|(\d{1,4}))$/.exec(piece);
-      if (!m) throw new Problem('notUnderstood', { part: sayer });
+      if (!m) throw new Problem('notUnderstood', { part: named(piece) });
       const sign = m[1] === '-' ? -1 : 1;
       if (m[7]) { group.mod += sign * +m[7]; continue; }
       const n = m[2] === '' ? 1 : +m[2], sides = m[3] === '%' ? 100 : +m[3];
@@ -63,7 +64,7 @@ export function parse(text, own = []) {
       group.terms.push({ n, sides, sign, explode: m[4] === '!', keep });
     }
     if (!group.terms.length) throw new Problem('noDice');
-    if (Math.abs(group.mod) > MAX_MOD) throw new Problem('notUnderstood', { part });
+    if (Math.abs(group.mod) > MAX_MOD) throw new Problem('notUnderstood', { part: named(part) });
     return group;
   });
   if (!groups.length) throw new Problem('noDice');
