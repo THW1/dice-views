@@ -274,6 +274,7 @@ function onShake({ type, force }) {
 async function switchShake(on) {
   if (!on) { stopListening?.(); stopListening = null; store.shake = false; note = null; keep(); show(); return; }
   if (!await allowMotion()) { store.shake = false; note = 'shakeRefused'; keep(); show(); return; }
+  if (stopListening) return;                 // tapped twice while the question was open
   stopListening = listen(onShake, () => { stopListening = null; store.shake = false; note = 'noSensor'; keep(); show(); });
   store.shake = true; note = 'shakeOn'; keep(); show();
 }

@@ -132,6 +132,8 @@ with sync_playwright() as p:
         await new Promise(r => setTimeout(r, 16)); } }"""
     g = page(); g.click("#shake"); g.wait_for_selector("#shake[aria-pressed=true]", timeout=3000); ok("shake is on", True)
     g.evaluate(SHAKE); done(g); ok("shaking rattles and throws", g.evaluate("rattled") == 1 and len(numbers(g)[0]) == 2)
+    g = page(); g.evaluate("window.starts = 0; const add = window.addEventListener; window.addEventListener = function (t, ...a) { if (t === 'devicemotion') starts++; return add.call(this, t, ...a); }; document.querySelector('#shake').click(); document.querySelector('#shake').click();"); g.wait_for_timeout(200)
+    ok("a double tap listens once", g.evaluate("starts") == 1, g.evaluate("starts"))
     g = page(); g.click("#shake"); g.wait_for_timeout(1900); ok("no sensor is noticed", "sensor" in g.inner_text("#note") and g.get_attribute("#shake", "aria-pressed") == "false")
     ASK = "window.asked = 0; DeviceMotionEvent.requestPermission = async () => { window.asked++; return '%s'; };"
     g = page(script=ASK % "denied"); g.click("#shake"); g.wait_for_timeout(200); ok("refused access is explained", "refused" in g.inner_text("#note"))
@@ -143,7 +145,7 @@ with sync_playwright() as p:
     g = page(link="#d%"); ok("link with a bare %", g.input_value("#text") == "1d100")
     for w, h in ((320, 568), (360, 640), (768, 1024), (1280, 800)):
         g = page(w, h, "#2d20kh1+5;4d6+3;5d8", phone=w < 1000); roll(g); shot(g, f"9-{w}")
-        ok(f"fits {w} px", fits(g)); ok(f"no errors at {w} px", not g.errors, g.errors)
+        ok(f"fits {w} px", fits(g) and (w < 768 or g.evaluate("document.documentElement.scrollHeight <= innerHeight"))); ok(f"no errors at {w} px", not g.errors, g.errors)
     g = page(844, 390); roll(g); ok("sideways: Roll and sum in sight", fits(g) and all(g.evaluate("s => { const r = document.querySelector(s).getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }", s) for s in ("#roll", ".sum"))); shot(g, "9-sideways")
     g = page(reduced_motion="reduce"); g.click("#roll"); g.wait_for_selector(".sum", timeout=3000); ok("reduced motion: result without tumbling", g.evaluate("rests.length") == 0)
     g = page(start=False, script="HTMLCanvasElement.prototype.getContext = () => null;"); ok("missing 3D is explained", "3D" in g.inner_text("#note")); g.click("#roll"); g.wait_for_selector(".sum", timeout=3000); ok("works without 3D", len(numbers(g)[0]) == 2)
