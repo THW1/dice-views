@@ -1,9 +1,9 @@
 # === CONTEXT ===
-# Purpose:     Test rules, shapes, physics, shaking and texts on every push and pull request; publish site/ as
-#              GitHub Pages on pushes to main.
+# Purpose:     Test rules, shapes, physics, shaking, sounds and texts on every push and pull request; publish
+#              site/ as GitHub Pages on pushes to main.
 # Decisions:   No build step: site/ is served as is. The browser test (tools/test_page.py)
 #              is run by hand; it needs Chrome and takes some minutes.
-#              Every script and style address gets the commit as version on deployment, so a
+#              Every script address gets the commit as version on deployment, so a
 #              browser cannot mix cached files of two versions.
 #              A failing test blocks the deployment (deploy needs test).
 # Constraints: Repo setting Pages -> Source must be "GitHub Actions".
@@ -46,7 +46,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/configure-pages@v6
-      # CTX: Depends on how imports are written: from './name.js' in single quotes, one per line.
+      # CTX: Depends on how imports are written: from './name.js' in single quotes, one per line, and on the line
+      #      "const VERSION = ''" in site/sw.js.
+      # Used-by: tools/test_page.py (runs the lines starting with sed, test, grep and ! grep on a copy)
       # Invariant: every import in site/*.js gets the version, or a module is loaded twice; the last line fails otherwise.
       - name: Version the files
         run: |

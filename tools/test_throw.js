@@ -1,5 +1,5 @@
 // === CONTEXT ===
-// Purpose:     Tests of the physics: every throw ends flat, inside the tray, in reasonable time.
+// Purpose:     Tests of the physics: every throw ends flat, inside the tray and, up to 12 dice, without a hop.
 // === END CONTEXT ===
 import test from 'node:test';
 import assert from 'node:assert/strict';

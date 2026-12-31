@@ -51,6 +51,9 @@ function load() {
     full: raw?.full === true,
   };
 }
+// CTX: What visitors have stored under KEY (and links they have sent) must stay readable by later versions.
+// Depends: site/core.js::parse, site/core.js::format
+// Invariant: a change of the notation keeps the old one readable; entries that cannot be read are dropped silently.
 const store = load();
 function keep() { try { localStorage.setItem(KEY, JSON.stringify({ v: 1, ...store })); } catch { /* holds until the page is closed */ } }
 
@@ -105,6 +108,9 @@ function readText(quiet = false) {
 
 const arranged = real => evaluate(groups, dice).flatMap(g => g.dice.map(d => (real ? d : { ...d, counts: true })));
 
+// CTX: One throw. The order matters: draw, set the dice, then simulate for exactly these dice, then play.
+// Depends: site/tray.js::arena, site/throw.js::simulate, site/tray.js::play
+// Invariant: `busy` holds until the dice have lined up; the drawn values are never handed to simulate().
 async function roll({ dir = [0, -1], force = 1 } = {}) {
   if (busy) { if (tray) tray.skip = true; return; }
   closePanels();
@@ -329,6 +335,9 @@ function panel(id, open) {
 }
 function closePanels() { panel('top', false); panel('bottom', false); }
 
+// CTX: Links the page's layout to the picture: heights measured here place the tray between the bars.
+// Depends: site/index.html:#top, site/index.html:#bottom, site/tray.js::setFrame, site/tray.js::setPanel
+// Invariant: `low` is measured only while the panel is closed; the result's height is fixed by reserve() beforehand.
 // Tells the tray where the closed bars are, and how much more an open dice panel hides.
 let low = 0;                                 // px of the closed lower bar
 function cover() {

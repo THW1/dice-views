@@ -162,6 +162,9 @@ function attempt(sides, tray, dir, force, rnd) {
   return { ok, knocks, hits, frames: new Float32Array(frames) };
 }
 
+// CTX: The recording is a bare list of numbers; its order is the only link to the dice in the picture.
+// Used-by: site/app.js::roll, site/tray.js::play, site/sound.js::throw
+// Invariant: die i of `sides` is die i of `frames` and `faces`; the first step is the hand, the last is at rest.
 // sides: faces of each die in the tray. tray: { w, l }. dir: [x, z] of length 1. force: about 0.6 to 1.5.
 // Returns { step, count, frames } with 7 numbers per die and step (position, rotation), and `faces`:
 // the face each die ends on. `hits` are the impacts in order: { at: step, kind: felt|wood|die, strength: 0..1 }.

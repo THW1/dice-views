@@ -24,6 +24,9 @@ def serve(folder):
     threading.Thread(target=s.serve_forever, daemon=True).start()
     return s, f"http://127.0.0.1:{s.server_port}/"
 
+# CTX: Wraps methods of the tray; a wrapper that forgets an argument breaks what it should only watch
+#      (it once swallowed the callbacks that start the sound).
+# Depends: site/tray.js::play, site/tray.js::lineUp, site/tray.js::rattle
 SPY = """async () => {
   const { Tray } = await import('./tray.js'), { SHAPES, topFace } = await import('./shapes.js');
   window.rests = [];

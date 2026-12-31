@@ -66,6 +66,9 @@ export function below(n, next = cryptoNext) {
 }
 function cryptoNext() { return crypto.getRandomValues(new Uint32Array(1))[0]; }
 
+// CTX: The id (group.term.number) is how a die is recognised across throws.
+// Used-by: site/app.js::toggle, site/tray.js::set
+// Invariant: same written throw, same ids in the same order; else held dice change their value or their mesh.
 // New dice for a throw. `held` are dice of the last throw that stay; they must come from the same groups.
 export function draw(groups, held = [], next) {
   const kept = new Map(held.map(d => [d.id, d]));

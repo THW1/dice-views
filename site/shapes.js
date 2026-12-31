@@ -3,7 +3,7 @@
 // Decisions:   Everything is computed from the corner points, so picture and physics share one source
 //              and no 3D models are needed.
 //              A drawn value reaches the top by turning the numbering with one of the die's own
-//              rotations (turnTo) before the throw is shown. Swapping single numbers instead would
+//              rotations (turnsTo) before the throw is shown. Swapping single numbers instead would
 //              give a die whose neighbouring numbers change from throw to throw.
 // Invariants:  Order of corners and faces is fixed by the code below; NUMBERS relies on it
 //              (tests: opposite faces add up).

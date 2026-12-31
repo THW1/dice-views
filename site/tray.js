@@ -365,6 +365,9 @@ export class Tray {
 
   lineUp(seconds = LINE_UP) { return this.glide(this.places(), seconds); }
 
+  // CTX: Expects a recording made for the dice that are not held, in the order of this.dice, in arena().
+  // Depends: site/throw.js::simulate
+  // Invariant: the dice in the tray must not change between arena() and the end of play().
   // Plays a recording for the loose dice, then lines everything up. A tap skips it.
   // onStart(seconds) comes when the dice leave the hand, onSkip() if a tap cuts it short.
   async play(recording, { onStart, onSkip } = {}) {

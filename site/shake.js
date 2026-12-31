@@ -6,7 +6,8 @@
 // Constraints: Accelerations in m/s2. Safari on iOS gives motion data only after requestPermission(),
 //              called directly from a tap, and only on https. Reports say it asks again per page load.
 //              Pages inside a frame of another site (such as a claude.ai artifact) get no motion data.
-// Limitations: Thresholds were set with made-up signals, not yet with a real phone.
+// Limitations: Thresholds were set with made-up signals. Tried and liked on one iPhone in Safari; Android and
+//              the iPhone's home screen are untried.
 // Tests:       node --test tools/test_shake.js
 // === END CONTEXT ===
 const STRONG = 11, CALM = 4;               // m/s2, without gravity
