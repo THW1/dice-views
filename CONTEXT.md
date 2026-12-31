@@ -1,5 +1,5 @@
 # Project context: Dice Views
-Verified-at: d3bc464
+Verified-at: 3262d45
 
 ## Purpose
 Dice tray in the browser for role-playing and board games: throw several dice, get them sorted and summed.
