@@ -12,10 +12,12 @@
 //              ever rolls out of sight. The bars let the table with its ornaments shine through.
 //              An open dice panel (`panel`) hides the near part for a while; resting dice move out of its way.
 //              Held dice lie on a shelf outside the part of the tray that is simulated.
-// Related:     throw.js (recording: 7 numbers per die and step), shapes.js (geometry), skins.js (looks).
+// Related:     throw.js (recording: 7 numbers per die and step), shapes.js (geometry), skins.js (looks),
+//              sets.js (sides of own dice; their colour goes before the colour of the group).
 // Tests:       tools/test_page.py (browser)
 // === END CONTEXT ===
 import * as T from './vendor/three.js';
+import { faceText, inkFor } from './sets.js';
 import { SHAPES, sub, scale, cross, dot, unit, turnsTo, bodiesOf, label } from './shapes.js';
 
 const SPEED = 0.55;                          // of real time; to be set by eye
@@ -65,8 +67,10 @@ function geometry(sides) {
   return g;
 }
 
-// One picture with all numbers of a die, one cell per face. `glow`: only what shines, on black.
-function numbersPicture(sides, style, { body, ink }, { font, texture }, glow) {
+// One picture with all numbers or symbols of a die, one cell per face. `glow`: only what shines, on black.
+function numbersPicture({ sides, style, own }, { body, ink }, { font, texture }, glow) {
+  if (own?.colour) { body = own.colour; ink = inkFor(body); }
+  const say = number => (own ? faceText(own.faces[number]) : label(style, number));
   const { faces, corners } = SHAPES[sides], cells = Math.ceil(Math.sqrt(sides)), size = cells > 3 ? 200 : 300;
   const canvas = Object.assign(document.createElement('canvas'), { width: cells * size, height: cells * size });
   const g = canvas.getContext('2d');
@@ -74,9 +78,10 @@ function numbersPicture(sides, style, { body, ink }, { font, texture }, glow) {
   if (!glow) texture?.(g, canvas.width, canvas.height);
   g.fillStyle = ink; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
   if (glow) g.fillRect(0, canvas.height - 6, 6, 6);          // EDGE
-  const write = (text, x, y, h, angle = 0) => {
+  const write = (text, x, y, h, angle = 0, room = 1) => {         // `room`: width it may take, as a share of the cell
     g.save(); g.translate(x, y); g.rotate(angle);
     g.font = `700 ${h}px ${font}`;
+    if (own) { h *= Math.min(1, room * size / g.measureText(text).width); g.font = `700 ${h}px ${font}`; }
     const m = g.measureText(text), up = m.actualBoundingBoxAscent, down = m.actualBoundingBoxDescent;
     g.fillText(text, 0, (up - down) / 2);
     if (text === '6' || text === '9') g.fillRect(-m.width * 0.42, (up + down) / 2 + h * 0.07, m.width * 0.84, h * 0.07);
@@ -88,13 +93,13 @@ function numbersPicture(sides, style, { body, ink }, { font, texture }, glow) {
     if (sides === 4) {                       // three numbers, each upright towards its corner
       for (const q of f.corners) {
         const d = sub(corners[q], f.c), x = dot(d, right) * px, y = -dot(d, f.up) * px;
-        write(String(q + 1), cx + x * 0.42, cy + y * 0.42, size * 0.27, Math.atan2(x, -y));
+        write(say(q), cx + x * 0.42, cy + y * 0.42, size * 0.27, Math.atan2(x, -y), 0.27);
       }
       return;
     }
-    const text = label(style, f.number);
+    const text = say(f.number), room = { 6: 0.6, 8: 0.42, 10: 0.42, 12: 0.6, 20: 0.42 }[sides];
     const share = { 6: 0.62, 8: 0.42, 10: 0.36, 12: 0.6, 20: 0.36 }[sides];
-    write(text, cx, cy, size * share * (text.length > 1 ? 0.88 : 1));
+    write(text, cx, cy, size * share * (!own && text.length > 1 ? 0.88 : 1), 0, room);
   });
   const t = new T.CanvasTexture(canvas);
   t.colorSpace = T.SRGBColorSpace; t.anisotropy = 8;
@@ -105,8 +110,9 @@ function numbersPicture(sides, style, { body, ink }, { font, texture }, glow) {
 const shapes = new Map(), looks = new Map();
 const once = (cache, key, make) => { if (!cache.has(key)) cache.set(key, make()); return cache.get(key); };
 
+const lookOf = ({ sides, style, own }) => `${sides}${style}${own ? JSON.stringify([own.colour, own.faces]) : ''}`;
 function makeMesh(body, group, { dice }) {
-  const { sides, style } = body, picture = glow => once(looks, `${sides}${style}${group}${glow}`, () => numbersPicture(sides, style, dice.groups[group], dice, glow));
+  const { sides } = body, picture = glow => once(looks, `${lookOf(body)}${group}${glow}`, () => numbersPicture(body, dice.groups[group], dice, glow));
   const mesh = new T.Mesh(once(shapes, sides, () => geometry(sides)), new T.MeshStandardMaterial({
     map: picture(false), roughness: dice.roughness, metalness: dice.metalness,
     ...(dice.glow && { emissive: '#ffffff', emissiveMap: picture(true) }),
@@ -289,7 +295,7 @@ export class Tray {
   set(dice) {
     const old = new Map(this.dice.map(d => [d.key, d]));
     this.dice = dice.flatMap(die => bodiesOf(die).map((body, i) => {
-      const key = `${die.id}/${i}/${body.sides}${body.style}${die.group}`, was = old.get(key);
+      const key = `${die.id}/${i}/${lookOf(body)}${die.group}`, was = old.get(key);
       old.delete(key);
       const mesh = was?.mesh ?? makeMesh(body, die.group, this.skin);
       if (!was) {                            // a die set off by another springs from that one

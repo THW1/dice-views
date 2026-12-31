@@ -10,6 +10,9 @@ Static page on GitHub Pages, no build step, nothing is sent anywhere. Decisions 
 site/index.html      page, styles, security policy
 site/app.js          state, controls, one throw from tap to sum, full screen
 site/core.js         rules: written throws, drawing values, keep, sums (no browser code)
+site/sets.js         own dice: checks, packed form for storage, file and link (no browser code)
+site/editor.js       dialog with the designer of own dice
+site/dom.js          helper for page elements
 site/shapes.js       geometry and numbering of the dice (no browser code)
 site/throw.js        physics: computes a whole throw as a recording
 site/tray.js         picture: tray, dice, playing a recording
@@ -25,6 +28,7 @@ tools/test_page.py   whole page in Chrome, run by hand
 
 ## Flow
 1. Buttons, text field, saved throw or link change `groups` in app.js, always by way of the written throw.
+   Terms with own dice point to the dice of the set in use (app.js::tidyGroups).
 2. Roll, swipe (tray.js) or shake (shake.js) call app.js::roll.
 3. core.js::draw draws all values, also those of dice set off by exploding ones.
 4. app.js::playWaves, once per wave of exploding dice (normally one): throw.js::simulate computes the motion without
@@ -37,6 +41,8 @@ Only links that the imports do not show:
 - site/app.js::playWaves → site/throw.js::simulate → site/tray.js::play: dice are matched by order alone
 - site/throw.js::simulate → site/sound.js::throw: `hits` with the kinds felt, wood, die
 - site/core.js::draw → site/app.js::toggle, site/app.js::playWaves, site/tray.js::set: id, chain and wave of the dice
+- site/editor.js::setView → site/app.js::tidyGroups: the designer changes the dice that throws point to, in place
+- site/sets.js::pack, site/sets.js::readSet: form of stored sets, files and links in the hands of users; version 1 must stay readable
 - site/app.js::cover → site/tray.js::setFrame, site/tray.js::setPanel: heights in px of the bars in site/index.html
 - site/app.js::useSkin → site/tray.js::setSkin, site/sound.js::setSkin, site/index.html: one skin for picture, sound and page (custom properties)
 - site/skins.js::SKINS → site/lang/en.js, site/lang/de.js: names of the skins, keys skin_<id>

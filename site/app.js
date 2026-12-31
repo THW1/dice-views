@@ -1,6 +1,6 @@
 // === CONTEXT ===
 // Purpose:     State and controls of Dice Views: which dice, one throw from tap to sum, holding,
-//              saved and last throws, shaking, full screen, choice of the look.
+//              saved and last throws, shaking, full screen, choice of the look, the own dice in use.
 // Decisions:   The written throw is the single form in which a throw is saved, linked and shown; buttons
 //              and text field both change `groups`.
 //              The sum appears only after the dice have come to rest, so it does not spoil the throw.
@@ -13,8 +13,8 @@
 // Constraints: Motion access on iOS must be asked for directly in a tap, on every visit. If Shake was on
 //              last time, the first tap on Roll asks.
 // Invariants:  Changing the dice drops the last result and everything held (ids refer to the old throw).
-//              Stored data and links are read through core.parse; names are shown as plain text.
-// Related:     core.js (rules), throw.js (physics), tray.js (picture), shake.js, sound.js, skins.js, texts.js
+//              Stored data and links are read through core.parse and sets.readSet; names are shown as plain text.
+// Related:     sets.js and editor.js (own dice), core.js (rules), throw.js (physics), tray.js (picture), shake.js, sound.js, skins.js, texts.js
 // Tests:       tools/test_page.py
 // === END CONTEXT ===
 import { SIDES, MAX_GROUPS, Problem, parse, format, hasRoom, draw, display, evaluate } from './core.js';
@@ -23,30 +23,30 @@ import { Tray } from './tray.js';
 import { allowMotion, mustAsk, listen } from './shake.js';
 import { Sound } from './sound.js';
 import { SKINS } from './skins.js';
+import { BadSet, readSet, pack, encode, decode, faceText, tally } from './sets.js';
+import { Editor } from './editor.js';
+import { el, copyLink } from './dom.js';
 import { LANGUAGES, language, setLanguage, t, manual } from './texts.js';
 
 const $ = id => document.getElementById(id);
 const MARKS = ['●', '◆', '▲', '■'];
 const KEY = 'dice-views', MAX_LAST = 20;
 
-function el(tag, props = {}, ...children) {
-  const e = Object.assign(document.createElement(tag), props);
-  e.append(...children);
-  return e;
-}
 const colour = (e, group) => { e.style.setProperty('--c', `var(--g${group})`); return e; };
 
 // --- stored data ---------------------------------------------------------------------------------
 
-const readable = text => { try { return format(parse(text)); } catch { return null; } };
+const readable = (text, own) => { try { return format(parse(text, own)); } catch { return null; } };
 function load() {
   let raw = null;
   try { raw = JSON.parse(localStorage.getItem(KEY)); } catch { /* no or broken storage: start fresh */ }
   const list = x => (Array.isArray(x) ? x : []);
+  const sets = list(raw?.sets).flatMap(s => { try { return [readSet(s)]; } catch { return []; } }), ownOf = name => sets.find(s => s.name === name)?.dice;
   return {
-    saved: list(raw?.saved).filter(s => typeof s?.name === 'string' && readable(String(s.text))).map(s => ({ name: s.name.slice(0, 40), text: readable(String(s.text)) })),
-    last: list(raw?.last).filter(l => typeof l?.text === 'string' && Array.isArray(l.sums)).map(l => ({ text: l.text, sums: l.sums.map(Number) })).slice(0, MAX_LAST),
-    text: readable(String(raw?.text)) ?? '1d20+1d4',
+    sets, set: ownOf(raw?.set) ? raw.set : null,             // `set`: name of the set in use
+    saved: list(raw?.saved).filter(s => typeof s?.name === 'string' && readable(String(s.text), ownOf(s.set))).map(s => ({ name: s.name.slice(0, 40), text: readable(String(s.text), ownOf(s.set)), ...(ownOf(s.set) && { set: s.set }) })),
+    last: list(raw?.last).filter(l => typeof l?.text === 'string' && Array.isArray(l.sums)).map(l => ({ text: l.text, sums: l.sums.map(String) })).slice(0, MAX_LAST),
+    text: readable(String(raw?.text), ownOf(raw?.set)) ?? '1d20+1d4',
     shake: raw?.shake === true,
     sound: raw?.sound === true,
     full: raw?.full === true,
@@ -57,11 +57,13 @@ function load() {
 // Depends: site/core.js::parse, site/core.js::format
 // Invariant: a change of the notation keeps the old one readable; entries that cannot be read are dropped silently.
 const store = load();
-function keep() { try { localStorage.setItem(KEY, JSON.stringify({ v: 1, ...store })); } catch { /* holds until the page is closed */ } }
+function keep() { try { localStorage.setItem(KEY, JSON.stringify({ v: 1, ...store, sets: store.sets.map(pack) })); } catch { /* holds until the page is closed */ } }
 
 // --- state ---------------------------------------------------------------------------------------
 
-let groups = parse(store.text), selected = 0;
+const active = () => store.sets.find(s => s.name === store.set), own = () => active()?.dice ?? [];
+let groups = parse(store.text, own()), selected = 0;
+let showOwn = groups.some(g => g.terms.some(x => x.own));       // the row of dice shows the own ones
 let dice = null;                             // the last throw, null before it
 let busy = false, bursting = 0, message = null, note = null, ms = null;
 let tray = null, physics = null, stopListening = null, stopRattle = null;
@@ -69,8 +71,11 @@ const sound = new Sound(SKINS[store.skin].sound);
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 
 const name = sides => `d${sides}`;
-const explodes = g => g.terms.length > 0 && g.terms.every(x => x.explode);
-const termOf = (g, sides) => g.terms.find(x => x.sides === sides && x.sign > 0);
+const usual = g => g.terms.filter(x => !x.own);                 // own dice do not explode
+const explodes = g => usual(g).length > 0 && usual(g).every(x => x.explode);
+const signed = n => String(n).replace('-', '−');
+const dieText = d => (d.own ? `${d.own.name} ${faceText(d.own.faces[d.value - 1]) || t('blankSide')}` : t('die', d));
+const resultOf = g => [...(g.sum === null ? [] : [signed(g.sum)]), ...tally(g.symbols)].join(' ') || '–';
 
 function changed({ fromText = false } = {}) {
   dice = null; message = null;
@@ -79,7 +84,39 @@ function changed({ fromText = false } = {}) {
   if (!fromText) $('text').value = format(groups);
   keep(); preview(); show();
 }
-function use(text) { groups = parse(text); selected = 0; changed(); }
+function use({ text, set }) {
+  if (set && set !== store.set) chooseSet(store.sets.find(s => s.name === set));
+  $('text').value = text;                    // refused with a message if a die of the set is gone
+  return readText();
+}
+
+// --- own dice ------------------------------------------------------------------------------------
+
+// Drops dice that are not in the set in use, and takes over changes of shape.
+function tidyGroups() {
+  const dice = own();
+  groups = groups.map(g => ({ ...g, terms: g.terms.filter(x => !x.own || dice.includes(x.own)) })).filter(g => g.terms.length);
+  if (!groups.length) groups = [{ terms: [], mod: 0 }];
+  for (const g of groups) for (const x of g.terms) if (x.own) x.sides = x.own.sides;
+  changed();
+}
+function chooseSet(set) { store.set = set?.name ?? null; showOwn = !!set; tidyGroups(); }
+
+// CTX: The designer changes the dice of store.sets in place; terms and dice of a throw point to the same objects.
+// Depends: site/editor.js::setView, site/core.js::evaluate
+// Invariant: a change drops the last throw at once (a die may have lost the side it shows); groups follow on closing.
+let edited = false;
+const editor = new Editor($('ownDialog'), store.sets, {
+  active,
+  use: (set, text) => { chooseSet(set); if (text) use({ text }); },
+  edited: () => { edited = true; dice = null; store.text = format(groups) || store.text; keep(); },
+  renamed: (set, from, to) => { for (const s of store.saved) if (s.set === set.name) s.text = s.text.replaceAll(`[${from}]`, () => `[${to}]`); },
+  renamedSet: (from, to) => { if (store.set === from) store.set = to; for (const s of store.saved) if (s.set === from) s.set = to; },
+  link: code => addressOf('', code),
+  onClose: () => { if (edited) { edited = false; tidyGroups(); } },
+});
+// A link to a throw, to a set, or to a throw together with the set it needs.
+const addressOf = (text, code) => `${location.origin}${location.pathname}#${encodeURI(text.replaceAll('; ', ';')).replace(/[[\]']/g, c => `%${c.charCodeAt(0).toString(16)}`)}${code ? `~${code}` : ''}`;
 
 // Before a throw the chosen dice lie in the tray, each showing its highest number.
 function preview() {
@@ -102,7 +139,7 @@ function readText(quiet = false) {
   let good = true;
   message = null;
   try {
-    const next = parse($('text').value);
+    const next = parse($('text').value, own());
     if (format(next) !== format(groups)) { groups = next; selected = 0; changed({ fromText: true }); }
   } catch (e) {
     if (!(e instanceof Problem)) throw e;
@@ -161,7 +198,7 @@ async function roll({ dir = [0, -1], force = 1 } = {}) {
   } catch (e) { console.warn('The throw could not be shown:', e); note = 'noPhysics'; }     // the values are drawn already
   busy = false; bursting = 0;
   const result = evaluate(groups, dice);
-  store.last = [{ text: format(groups), sums: result.map(g => g.sum) }, ...store.last].slice(0, MAX_LAST);
+  store.last = [{ text: format(groups), sums: result.map(resultOf) }, ...store.last].slice(0, MAX_LAST);
   keep();
   if (tray) { tray.set(arranged(true)); if (still.matches || note) tray.place(); tray.wake(); }
   if (dice.some(d => d.cut && !d.held)) note = 'burstLimit';
@@ -170,7 +207,7 @@ async function roll({ dir = [0, -1], force = 1 } = {}) {
     setTimeout(() => { if (note === 'shelf') { note = null; $('note').hidden = true; } }, 4000);
   }
   show();
-  $('spoken').textContent = result.map(g => t('spoken', { sum: g.sum, parts: g.dice.map(d => t('die', d)).join(', ') })).join('; ');
+  $('spoken').textContent = result.map(g => t('spoken', { sum: resultOf(g), parts: g.dice.map(dieText).join(', ') })).join('; ');
 }
 
 function toggle(id, what) {
@@ -190,15 +227,17 @@ function rows(result) {
     const numbers = el('div', { className: 'numbers' }, ...g.dice.map(d => {
       const state = d.held ? 'held' : d.out ? 'leftOut' : d.counts ? null : 'dropped';
       const b = el('button', { title: t('numberTitle'), className: `${d.held ? 'held' : d.counts ? '' : 'no'}${d.wave ? ' more' : ''}`, onclick: () => toggle(d.id, 'out') },
-        `${d.sign < 0 ? '−' : ''}${d.value}`, el('small', { textContent: name(d.sides) }));
+        `${d.sign < 0 ? '−' : ''}${d.own ? faceText(d.own.faces[d.value - 1]) || ' ' : d.value}`, el('small', { textContent: d.own?.name ?? name(d.sides) }));
       b.dataset.id = d.id;
-      b.setAttribute('aria-label', t('die', d) + (state ? `, ${t(state)}` : ''));
+      b.setAttribute('aria-label', dieText(d) + (state ? `, ${t(state)}` : ''));
       b.setAttribute('aria-keyshortcuts', 'h');
       b.onkeydown = e => { if (e.key.toLowerCase() === 'h') { toggle(d.id, 'held'); } };
       return b;
     }));
     if (g.mod) numbers.append(el('span', { textContent: g.mod < 0 ? `− ${-g.mod}` : `+ ${g.mod}` }));
-    return colour(el('div', { className: 'row' }, el('span', { className: 'mark', textContent: MARKS[i] }), numbers, el('span', { className: 'sum', textContent: String(g.sum).replace('-', '−') })), i);
+    return colour(el('div', { className: 'row' }, el('span', { className: 'mark', textContent: MARKS[i] }), numbers, el('div', { className: 'total' },
+      ...(g.sum === null && g.symbols.length ? [] : [el('span', { className: 'sum', textContent: g.sum === null ? '–' : signed(g.sum) })]),
+      ...(g.symbols.length ? [el('span', { className: 'tally' }, ...tally(g.symbols).map(textContent => el('span', { textContent })))] : []))), i);
   });
 }
 
@@ -212,8 +251,8 @@ function reserve() {
   if (key === reserved) return;
   reserved = key; box.style.minHeight = '';
   if (!key) return;
-  const usual = groups.map(g => ({ ...g, terms: g.terms.map(t => ({ ...t, n: t.explode ? t.n + Math.ceil(t.n / (t.sides - 1)) + 1 : t.n })) }));     // with room for some explosions
-  const highest = evaluate(usual, display(usual));
+  const larger = groups.map(g => ({ ...g, terms: g.terms.map(t => ({ ...t, n: t.explode ? t.n + Math.ceil(t.n / (t.sides - 1)) + 1 : t.n })) }));     // with room for some explosions
+  const highest = evaluate(larger, display(larger)).map((g, i) => ({ ...g, symbols: [...new Set(groups[i].terms.flatMap(x => (x.own?.faces ?? []).filter(f => f.v === null).flatMap(f => f.s)))].map(s => [s, 9]) }));     // every symbol of the dice
   box.className = highest.length > 1 ? 'many' : 'one';
   box.replaceChildren(...rows(highest));
   box.style.minHeight = `${box.offsetHeight}px`;
@@ -243,13 +282,20 @@ function showControls() {
     id: 'newGroup', textContent: t('newGroup'), onclick: () => { groups.push({ terms: [], mod: 0 }); selected = groups.length - 1; show(); },
   }));
 
-  const g = groups[selected];
-  $('dice').replaceChildren(...SIDES.map(sides => {
-    const term = termOf(g, sides), die = name(sides);
+  const set = active(), ownRow = !!set && showOwn;
+  const owner = el('button', { id: 'ownDice', disabled: busy, textContent: set?.name ?? t('ownDice'), onclick: () => { if (set) { showOwn = !showOwn; show(); } else { readText(); editor.open(); } } });
+  if (set) owner.setAttribute('aria-pressed', ownRow);
+  if (set) $('groups').prepend(owner); else $('groups').append(owner);     // a set in use must not slide out of sight
+
+  const g = groups[selected], kinds = ownRow ? set.dice.map(d => ({ sides: d.sides, die: d.name, own: d })) : SIDES.map(sides => ({ sides, die: name(sides) }));
+  $('dice').className = ownRow ? 'own' : '';
+  $('dice').replaceChildren(...kinds.map(({ sides, die, own }) => {
+    const term = g.terms.find(x => x.own === own && x.sides === sides && x.sign > 0);
     const add = el('button', { className: 'add', disabled: busy || !hasRoom(groups, sides), onclick: () => {
-      if (term) term.n++; else g.terms.push({ n: 1, sides, sign: 1, explode: explodes(g), keep: null });
+      if (term) term.n++; else g.terms.push({ n: 1, sides, sign: 1, explode: !own && explodes(g), keep: null, own });
       changed();
-    } }, ...(term ? [el('b', { textContent: `${term.n}×` })] : []), die);
+    } }, ...(term ? [el('b', { textContent: `${term.n}×` })] : []), own ? el('span', { textContent: die }) : die);
+    if (own) { add.dataset.own = die; if (own.colour) add.style.setProperty('--own', own.colour); }
     add.setAttribute('aria-label', t('add', { die })); add.dataset.sides = sides;
     const column = colour(el('div', {}, add), selected);
     {
@@ -263,7 +309,7 @@ function showControls() {
       if (!term) less.style.visibility = 'hidden';     // keeps its place, so the tray does not jump
       column.append(less);
     }
-    if (term?.n > 1) {
+    if (term?.n > 1 && !own) {
       const what = term.keep ? `${t(term.keep.high ? 'keepHigh' : 'keepLow')}${term.keep.n > 1 ? ` ${term.keep.n}` : ''}` : t('keepAll');
       const which = el('button', { className: 'keep', textContent: what, disabled: busy, onclick: () => {
         term.keep = !term.keep ? { high: true, n: 1 } : term.keep.high ? { high: false, n: term.keep.n } : null;
@@ -274,15 +320,16 @@ function showControls() {
     }
     return column;
   }));
+  if (ownRow) $('dice').prepend(el('div', {}, el('button', { id: 'editOwn', className: 'add', disabled: busy, textContent: '✎', ariaLabel: t('edit'), onclick: () => { readText(); editor.open(); } })));
   $('modValue').textContent = g.mod < 0 ? `−${-g.mod}` : `+${g.mod}`;
   $('modLess').disabled = $('modMore').disabled = busy || !g.terms.length;
-  $('explode').disabled = busy || !g.terms.length;
+  $('explode').disabled = busy || !usual(g).length;
   $('explode').setAttribute('aria-pressed', explodes(g));
   $('text').disabled = busy;
   $('roll').textContent = t(dice && !busy ? 'again' : 'roll');
   $('release').hidden = busy || !dice?.some(d => d.held);
   $('quick').hidden = !store.saved.length;
-  $('quick').replaceChildren(...store.saved.map(s => el('button', { textContent: s.name, disabled: busy, onclick: () => { use(s.text); tapRoll(); } })));
+  $('quick').replaceChildren(...store.saved.map(s => el('button', { textContent: s.name, disabled: busy, onclick: () => { if (use(s)) tapRoll(); } })));
   showMessage();
   $('note').hidden = !note;
   $('note').textContent = note ? t(note) : '';
@@ -302,10 +349,7 @@ function showDialogs() {
   $('saveWhat').textContent = text ? t('saveWhat', { text }) : t('noDice');
   $('savedList').replaceChildren(...store.saved.map((s, i) => el('li', {},
     el('span', {}, s.name, el('br'), el('span', { className: 'soft', textContent: s.text })),
-    el('button', { textContent: t('link'), onclick: async e => {
-      const link = `${location.origin}${location.pathname}#${s.text.replaceAll(' ', '')}`, b = e.currentTarget;
-      try { await navigator.clipboard.writeText(link); b.textContent = t('copied'); } catch { b.replaceWith(el('input', { value: link, readOnly: true })); }
-    } }),
+    el('button', { textContent: t('link'), onclick: e => copyLink(addressOf(s.text, s.set && encode(store.sets.find(x => x.name === s.set))), e.currentTarget, t('copied')) }),
     el('button', { textContent: t('remove'), onclick: () => { store.saved.splice(i, 1); keep(); show(); } }))));
   if (!store.saved.length) $('savedList').append(el('li', { className: 'soft', textContent: t('nothingSaved') }));
   $('lastList').replaceChildren(...store.last.map(l => el('li', {}, el('span', { textContent: l.text }), el('b', { textContent: l.sums.join(' | ') }))));
@@ -481,7 +525,7 @@ $('text').oninput = () => readText(true);
 $('text').onchange = () => readText();
 $('text').onkeydown = e => { if (e.key === 'Enter') { e.currentTarget.blur(); tapRoll(); } };
 for (const [id, by] of [['modLess', -1], ['modMore', 1]]) $(id).onclick = () => { const g = groups[selected]; g.mod = Math.max(-999, Math.min(999, g.mod + by)); changed(); };
-$('explode').onclick = () => { const g = groups[selected], on = !explodes(g); for (const x of g.terms) x.explode = on; changed(); };
+$('explode').onclick = () => { const g = groups[selected], on = !explodes(g); for (const x of usual(g)) x.explode = on; changed(); };
 $('release').onclick = () => { for (const d of dice) d.held = false; tray?.set(arranged(true)); tray?.lineUp(still.matches ? 0 : 0.25); show(); };
 $('shake').onclick = () => switchShake(!stopListening);
 for (const [button, dialog] of [['openSaved', 'savedDialog'], ['openLast', 'lastDialog'], ['openHelp', 'helpDialog'], ['openLook', 'lookDialog']]) $(button).onclick = () => { readText(); $(dialog).showModal(); $(dialog).querySelector('[aria-pressed=true]')?.focus(); };     // else the first button gets the frame of the focus and looks chosen
@@ -490,7 +534,7 @@ $('saveForm').onsubmit = e => {
   e.preventDefault();
   const text = format(groups), title = ($('saveName').value.trim() || text).slice(0, 40);
   if (!text) return;
-  store.saved = [...store.saved.filter(s => s.name !== title), { name: title, text }];
+  store.saved = [...store.saved.filter(s => s.name !== title), { name: title, text, ...(groups.some(g => g.terms.some(x => x.own)) && { set: store.set }) }];
   $('saveName').value = ''; keep(); show();
 };
 $('lang').onchange = e => { setLanguage(e.target.value); showTexts(); };
@@ -498,7 +542,12 @@ function readLink() {
   if (location.hash.length < 2 || busy) return;
   let text = location.hash.slice(1);
   try { text = decodeURIComponent(text); } catch { /* a bare % as in d%: take it as it is */ }
-  $('text').value = text;
+  const [written, code] = text.split('~');
+  if (code) {                                // brings a set of own dice; shown first, see editor.js
+    try { editor.offer(decode(code), written); } catch (e) { if (!(e instanceof BadSet)) throw e; editor.fail('badSet'); }
+    return;
+  }
+  $('text').value = written;
   if (readText()) $('text').value = format(groups);
 }
 addEventListener('hashchange', readLink);

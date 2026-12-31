@@ -11,7 +11,7 @@
 // CTX: The deployment replaces this very line; written differently, the page would never work offline.
 // Used-by: .github/workflows/pages.yml:Version the files
 const VERSION = '';
-const FILES = ['app.js', 'core.js', 'shake.js', 'shapes.js', 'skins.js', 'sound.js', 'texts.js', 'throw.js', 'tray.js', 'lang/de.js', 'lang/en.js', 'vendor/rapier.js', 'vendor/three.js'];
+const FILES = ['app.js', 'core.js', 'dom.js', 'editor.js', 'sets.js', 'shake.js', 'shapes.js', 'skins.js', 'sound.js', 'texts.js', 'throw.js', 'tray.js', 'lang/de.js', 'lang/en.js', 'vendor/rapier.js', 'vendor/three.js'];
 const PLAIN = ['./', 'icon.png', 'manifest.webmanifest'];
 const STORE = `dice-views-${VERSION}`;
 

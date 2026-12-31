@@ -9,6 +9,7 @@ A dice tray in the browser for tabletop role-playing and board games: pick dice,
 - Exploding dice (`3d6!`), switched on per group: the highest value throws one more die, which flies in a throw of its own
 - Keep the highest or lowest, hold dice and throw the rest again, leave single dice out of the sum
 - Throw with a button, a swipe across the tray, or by shaking the phone
+- Own dice with symbols on their sides: a small designer, sets saved as files or links, symbols are counted (`2[Courage]`)
 - Written throws such as `2d20kh1+1d4+5; 2d6`, also as a link: `https://thw1.github.io/dice-views/#2d20kh1+5`
 - Full screen with panels to flick in, and optional sounds that follow every hit of the simulation
 - Three looks: classic, sci-fi and dungeon

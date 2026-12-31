@@ -8,12 +8,17 @@
 //              Exploding dice (d6!): each die that shows its highest value throws one more like it, and so on.
 //              A die and those it set off form a chain that is kept, dropped, held and left out as one; for
 //              "keep highest" its total counts (Savage Worlds needs that; Roll20 compares single dice).
+//              Own dice are written [Name]; `own` in a term or die is the die of the set in use (sets.js). Their value
+//              is the side drawn; what it is worth or shows stands in own.faces. They neither explode nor take
+//              "keep": there is no highest symbol.
 //              The switch belongs to a kind of die in the notation, not to the whole app: attack and damage in
 //              one throw often follow different rules. The button in app.js sets it for a whole group.
 // Invariants:  Values of a die are 0-based faces only in shapes.js; here they are what counts (1..sides).
 //              A die left out by hand is ignored before keep highest/lowest is applied.
-// Tests:       node --test tools/test_core.js
+// Tests:       node --test tools/test_core.js, tools/test_sets.js
 // === END CONTEXT ===
+import { same } from './sets.js';
+
 export const SIDES = [4, 6, 8, 10, 12, 20, 100];
 export const MAX_BODIES = 30;              // dice in the tray; tested up to here, see throw.js
 export const MAX_GROUPS = 4;
@@ -27,17 +32,27 @@ export class Problem extends Error {
 
 const bodies = groups => groups.reduce((s, g) => s + g.terms.reduce((t, x) => t + x.n * (x.sides === 100 ? 2 : 1), 0), 0);
 
-// "2d20kh1+1d4+5; 2d6" -> [{ terms: [{ n, sides, sign, explode, keep: null | { high, n } }], mod }]
-export function parse(text) {
-  const parts = text.toLowerCase().replace(/\s+/g, '').replace(/[−–]/g, '-').split(';').filter(Boolean);
+// "2d20kh1+1d4+5; 2d6" -> [{ terms: [{ n, sides, sign, explode, keep: null | { high, n }, own? }], mod }]
+// `own`: the dice of the set in use, for terms such as 2[Courage].
+export function parse(text, own = []) {
+  const names = [];                        // taken out first, as they may contain blanks, + and -
+  const parts = text.replace(/\[([^\]]*)\]/g, (_, x) => `[${names.push(x.trim()) - 1}]`).toLowerCase().replace(/\s+/g, '').replace(/[−–]/g, '-').split(';').filter(Boolean);
   if (parts.length > MAX_GROUPS) throw new Problem('tooManyGroups', { max: MAX_GROUPS });
   const groups = parts.map(part => {
     const group = { terms: [], mod: 0 };
     const pieces = part.match(/[+-]?[^+-]+/g) || [];
     if (pieces.join('') !== part) throw new Problem('notUnderstood', { part });
     for (const piece of pieces) {
+      const sayer = piece.replace(/\[(\d+)\]/, (_, i) => `[${names[i]}]`), o = /^([+-]?)(\d{0,3})\[(\d+)\]$/.exec(piece);
+      if (o) {
+        const die = own.find(d => same(d.name, names[o[3]])), n = o[2] === '' ? 1 : +o[2];
+        if (!die) throw new Problem('noSuchOwn', { die: names[o[3]] });
+        if (n < 1) throw new Problem('notUnderstood', { part: sayer });
+        group.terms.push({ n, sides: die.sides, sign: o[1] === '-' ? -1 : 1, explode: false, keep: null, own: die });
+        continue;
+      }
       const m = /^([+-]?)(?:(\d{0,3})[dw](\d{1,3}|%)(!?)(?:k([hl]?)(\d{0,2}))?|(\d{1,4}))$/.exec(piece);
-      if (!m) throw new Problem('notUnderstood', { part: piece });
+      if (!m) throw new Problem('notUnderstood', { part: sayer });
       const sign = m[1] === '-' ? -1 : 1;
       if (m[7]) { group.mod += sign * +m[7]; continue; }
       const n = m[2] === '' ? 1 : +m[2], sides = m[3] === '%' ? 100 : +m[3];
@@ -57,7 +72,7 @@ export function parse(text) {
 }
 
 const signed = (sign, text, first) => (sign < 0 ? '-' : first ? '' : '+') + text;
-const formatGroup = g => g.terms.map((t, i) => signed(t.sign, `${t.n}d${t.sides}${t.explode ? '!' : ''}${t.keep ? (t.keep.high ? 'kh' : 'kl') + t.keep.n : ''}`, !i)).join('')
+const formatGroup = g => g.terms.map((t, i) => signed(t.sign, t.own ? `${t.n}[${t.own.name}]` : `${t.n}d${t.sides}${t.explode ? '!' : ''}${t.keep ? (t.keep.high ? 'kh' : 'kl') + t.keep.n : ''}`, !i)).join('')
   + (g.mod ? signed(g.mod, Math.abs(g.mod), !g.terms.length) : '');
 export const format = groups => groups.filter(g => g.terms.length).map(formatGroup).join('; ');
 
@@ -73,7 +88,7 @@ export function below(n, next = cryptoNext) {
 }
 function cryptoNext() { return crypto.getRandomValues(new Uint32Array(1))[0]; }
 
-const newDie = (group, term, i, { sides, sign }, value) => ({ id: `${group}.${term}.${i}`, chain: `${group}.${term}.${i}`, wave: 0, group, term, sides, sign, value, held: false, out: false });
+const newDie = (group, term, i, { sides, sign, own }, value) => ({ id: `${group}.${term}.${i}`, chain: `${group}.${term}.${i}`, wave: 0, group, term, sides, sign, own, value, held: false, out: false });
 const eachDie = (groups, make) => groups.flatMap((g, group) => g.terms.flatMap((t, term) => Array.from({ length: t.n }, (_, i) => make(group, term, i, t)).flat()));
 
 // CTX: The id (group.term.number) is how a die is recognised across throws. A die set off by another has one
@@ -95,25 +110,36 @@ export function draw(groups, held = [], next) {
     return chain;
   });
 }
-// The chosen dice before a throw, each showing its highest number.
-export const display = groups => eachDie(groups, (group, term, i, t) => newDie(group, term, i, t, t.sides));
+// The chosen dice before a throw, each showing its highest number, or the side of an own die with the most on it.
+const fullest = own => own.faces.reduce((best, f, i) => (f.s.length + (f.v !== null) > own.faces[best].s.length + (own.faces[best].v !== null) ? i : best), 0) + 1;
+export const display = groups => eachDie(groups, (group, term, i, t) => newDie(group, term, i, t, t.own ? fullest(t.own) : t.sides));
 
-const byRank = (a, b) => b.sides - a.sides || b.value - a.value;
+const face = d => d.own?.faces[d.value - 1];
+const points = d => (d.own ? face(d).v ?? 0 : d.value);
+const byRank = (a, b) => b.sides - a.sides || a.kind - b.kind || b.value - a.value || b.symbols - a.symbols || a.side - b.side;     // equal sides next to each other
 
-// Per group: dice sorted for display, each with `counts`, and the sum. A new group without dice (always the last) is left out.
+// Per group: dice sorted for display, each with `counts`, and the sum (null if nothing in the group has a number)
+// and `symbols` as [symbol, how often], in the order in which they stand on the dice. A new group without dice (always the last) is left out.
 export function evaluate(groups, dice) {
   return groups.filter(g => g.terms.length).map((g, group) => {
     const mine = dice.filter(d => d.group === group);
     const chains = [...new Set(mine.map(d => d.chain))].map(id => mine.filter(d => d.chain === id))
-      .map(list => ({ list, term: list[0].term, sides: list[0].sides, out: list[0].out, value: list.reduce((s, d) => s + d.value, 0) })).sort(byRank);
+      .map(list => {
+        const [d] = list;
+        return { list, term: d.term, sides: d.sides, out: d.out, value: list.reduce((s, x) => s + points(x), 0), kind: d.own ? d.term : -1, symbols: face(d)?.s.length ?? 0, side: d.own ? d.value : 0 };
+      }).sort(byRank);
     const counting = new Set(g.terms.flatMap((t, term) => {
       const own = chains.filter(c => c.term === term && !c.out);
       return !t.keep ? own : t.keep.high ? own.slice(0, t.keep.n) : own.slice(-t.keep.n);
     }).flatMap(c => c.list));
+    const symbols = new Map(g.terms.flatMap(t => (t.own?.faces ?? []).filter(f => f.v === null).flatMap(f => f.s.map(s => [s, 0]))));
+    for (const d of counting) if (d.own && face(d).v === null) for (const s of face(d).s) symbols.set(s, symbols.get(s) + d.sign);
+    const numbers = g.mod !== 0 || g.terms.some(t => !t.own || t.own.faces.some(f => f.v !== null));
     return {
       dice: chains.flatMap(c => c.list).map(d => ({ ...d, counts: counting.has(d) })),
       mod: g.mod,
-      sum: [...counting].reduce((s, d) => s + d.sign * d.value, g.mod),
+      sum: numbers ? [...counting].reduce((s, d) => s + d.sign * points(d), g.mod) : null,
+      symbols: [...symbols].filter(([, n]) => n),
     };
   });
 }

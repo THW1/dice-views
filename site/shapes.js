@@ -117,6 +117,7 @@ export function turnsTo(shape, number, face) {
 // The dice in the tray for one die of the throw: d100 is two d10, tens and units.
 // `number` is the 0-based number of the face, `style` says how it is printed.
 export function bodiesOf(die) {
+  if (die.own) return [{ sides: die.sides, style: 'own', number: die.value - 1, own: die.own }];
   if (die.sides !== 100) return [{ sides: die.sides, style: 'plain', number: die.value - 1 }];
   const v = die.value % 100;               // 100 is shown as 00 and 0
   return [{ sides: 10, style: 'tens', number: Math.floor(v / 10) }, { sides: 10, style: 'units', number: v % 10 }];

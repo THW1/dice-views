@@ -17,7 +17,7 @@ test('all languages have the same texts and placeholders', () => {
   }
 });
 test('every text used exists', () => {
-  const used = [...read('index.html').matchAll(/data-(?:t|label)="(\w+)"/g), ...read('app.js').matchAll(/\bt\('(\w+)'/g), ...read('core.js').matchAll(/Problem\('(\w+)'/g), ...read('app.js').matchAll(/note = '(\w+)'/g)].map(m => (m[1] === 'name' ? 'name_' : m[1]));
+  const used = [...read('index.html').matchAll(/data-(?:t|label)="(\w+)"/g), ...read('app.js').matchAll(/\bt\('(\w+)'/g), ...read('editor.js').matchAll(/\b(?:t|fail)\('(\w+)'/g), ...read('core.js').matchAll(/Problem\('(\w+)'/g), ...read('app.js').matchAll(/note = '(\w+)'/g)].map(m => (m[1] === 'name' ? 'name_' : m[1]));
   assert.ok(used.length > 40);
   for (const key of used) assert.ok(key in LANGUAGES.en, key);
 });

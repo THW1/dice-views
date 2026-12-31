@@ -4,12 +4,13 @@
 # Decisions:   Tray.prototype is wrapped from outside to look at the dice at the moment they come to rest,
 #              so app.js and tray.js need no test hook.
 #              Shaking is played with made-up motion events; a real sensor cannot be tested here.
+#              Own dice: DRAWS fixes the values drawn, so that the counted symbols are known.
 #              The offline check runs on a copy with versions filled in, as the deployment does.
 # Constraints: pip install playwright pillow; uses installed Chrome (CHROME=/path) with software WebGL, so it is slow.
 # Limitations: No Safari.
 # Tests:       python3 tools/test_page.py [screenshot folder]
 # === END CONTEXT ===
-import functools, http.server, os, re, shutil, sys, tempfile, threading
+import functools, http.server, os, re, shutil, sys, tempfile, threading, base64, json
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
@@ -128,7 +129,7 @@ with sync_playwright() as p:
     ok("one tap throws a saved one", numbers(g)[0][0][0] == "d20" and g.input_value("#text") == "1d20+7")
     g.click("#openLast"); ok("last throws", 5 < g.locator("#lastList li").count() <= 20 and "1d20+7" in g.locator("#lastList li").first.inner_text()); g.click("#lastDialog [data-close]")
     g.reload(); ok("remembered after reload", g.input_value("#text") == "1d20+7" and g.locator("#quick button").count() == 1)
-    g.click("#openHelp"); ok("manual", g.locator("#manual h3").count() == 13); g.select_option("#lang", "de"); shot(g, "8-help")
+    g.click("#openHelp"); ok("manual", g.locator("#manual h3").count() == 14); g.select_option("#lang", "de"); shot(g, "8-help")
     ok("German", "Schütteln" in g.inner_text("#manual")); g.click("#helpDialog [data-close]"); ok("German button", g.inner_text("#roll") == "Würfeln")
     ok("no errors on the page", not g.errors, g.errors)
 
@@ -251,6 +252,55 @@ with sync_playwright() as p:
     g = page(320, 640, "#30d4!"); roll(g); ok("many exploding dice end on their values", all(d["want"] == d["shown"] and d["tilt"] < 4 for r in g.evaluate("rests") for d in r)); ok("fits 320 px", fits(g)); shot(g, "24-explode-320")
     g = page(393, 760, "#6d6!", script=ASK % "granted"); g.click("#full"); g.wait_for_timeout(300); g.evaluate(DRAWS % "[6, 5, 4, 3, 2, 1, 1]"); g.click("#rollBar"); done(g); g.wait_for_timeout(500); ok("full screen: whole rim in sight", g.evaluate(RIM)); shot(g, "25-explode-full")
     g = page(reduced_motion="reduce", link="#2d6!"); g.evaluate(DRAWS % "[6, 1, 2]"); g.click("#roll"); g.wait_for_selector(".sum"); ok("reduced motion: exploded dice are there", sums(g) == [9] and g.evaluate("tray.dice.every(d => d.mesh.scale.x > 0.5)"))
+
+    # --- own dice --------------------------------------------------------------------------------------
+    GAME = {"diceViews": 1, "name": "Test game", "dice": [
+        {"name": "Courage", "sides": 6, "colour": "#2e7d4f", "faces": ["⚔⚔", "⚔", "⚔☠", "☠", "", ""]},
+        {"name": "Fate +/-", "sides": 6, "colour": None, "faces": [["+", 1], ["+", 1], ["−", -1], ["−", -1], "", ""]},
+        {"name": "Doom", "sides": 12, "colour": "#5b2a86", "faces": ["☠", "☠☠", "★", "", "☠", "★★", "☠★", "", "☠", "", "★", "☠"]},
+        {"name": "Tiny", "sides": 4, "colour": "#e3c21f", "faces": ["♥", "♣♣", "", "♠"]}, {"name": "Eight", "sides": 8, "colour": "#a3161f", "faces": ["⚔"] * 4 + ["⚔⚔"] * 4},
+        {"name": "Ten", "sides": 10, "colour": "#1b1b1f", "faces": ["★"] * 5 + ["☠☠"] * 5}, {"name": "Twenty", "sides": 20, "colour": "#efe6d2", "faces": ["◆"] * 10 + ["◆◇"] * 10}]}
+    code = base64.urlsafe_b64encode(json.dumps(GAME, ensure_ascii=False).encode()).decode().rstrip("=")
+    tallies = lambda g: g.eval_on_selector_all(".tally span", "l => l.map(e => e.textContent.replaceAll('\\uFE0E', ''))")
+    inside = lambda g: g.evaluate("(d => d.scrollWidth <= d.clientWidth)(document.querySelector('#ownDialog'))")
+
+    g = page(393, 760, permissions=["clipboard-read", "clipboard-write"]); g.click("#ownDice"); shot(g, "30-no-sets"); g.click("#ownDialog button:text('New set')")
+    ok("a new set has one blank die", g.locator(".sides button").count() == 6 and g.inner_text("#ownDice") == "My set", g.inner_text("#ownDice"))
+    g.fill("#ownDialog input >> nth=0", "Quest"); g.fill("#ownDialog input >> nth=1", "Hero"); ok("names reach buttons at once", g.inner_text(".view .chips button >> nth=0") == "Hero")
+    pal = lambda s: g.locator(".palette button").filter(has_text=s).first.click()
+    pal("⚔"); pal("⚔"); g.click(".sides button >> nth=1"); pal("☠"); g.click(".sides button >> nth=2"); g.fill(".side input", "🔥"); g.click(".sides button >> nth=3"); pal("+"); g.click(".number button >> nth=1")
+    ok("sides show what was chosen", [x.replace("\ufe0e", "").strip() for x in g.eval_on_selector_all(".sides .shape", "l => l.map(e => e.textContent)")] == ["⚔⚔", "☠", "🔥", "+", "", ""], g.eval_on_selector_all(".sides .shape", "l => l.map(e => e.textContent)"))
+    ok("the side in work is marked", g.get_attribute(".sides button >> nth=3", "aria-pressed") == "true"); ok("a side can have a number", g.inner_text(".number output") == "1"); g.click(".swatch >> nth=4"); shot(g, "31-designer"); ok("designer fits", inside(g) and fits(g))
+    g.click("#ownDialog button:text('+ Die')"); g.fill("#ownDialog input >> nth=1", "hero"); ok("a taken name is refused", g.locator("#ownDialog .alarm:visible").count() == 1 and "Die" in g.inner_text(".view .chips button >> nth=1")); g.click("#ownDialog button:text-is('d20')"); ok("another shape has its sides", g.locator(".sides button").count() == 20); g.click(".sides button >> nth=2"); shot(g, "32-designer-d20"); ok("sides and palette are in sight together", g.evaluate("(d => ['.sides', '.palette'].every(s => { const r = document.querySelector(s).getBoundingClientRect(), b = d.getBoundingClientRect(); return r.top >= b.top - 1 && r.bottom <= b.bottom + 1; }))(document.querySelector('#ownDialog'))"))
+    g.click("#ownDialog button:text('Delete die')"); ok("deleting asks first", g.locator(".view .chips >> nth=0").locator("button").count() == 3); g.click("#ownDialog button:text('Really delete?')"); ok("and then deletes", g.locator(".view .chips >> nth=0").locator("button").count() == 2)
+    with g.expect_download() as d: g.click("#ownDialog button:text('Save file')")
+    saved = json.loads(Path(d.value.path()).read_text()); ok("the file holds the set", d.value.suggested_filename == "Quest.dice.json" and saved["dice"][0] == {"name": "Hero", "sides": 6, "colour": "#a3161f", "faces": ["⚔⚔", "☠", "🔥", ["+", 1], "", ""]}, saved)
+    g.click("#ownDialog button:text('Copy link')"); g.wait_for_timeout(200); link = g.evaluate("navigator.clipboard.readText()"); ok("the link holds the set", re.fullmatch(re.escape(url) + r"#~[\w-]+", link) is not None, link)
+    g.click("#ownDialog button:text('Done')"); g.click("#dice [data-own=Hero]"); g.click("#dice [data-own=Hero]"); ok("own dice go into the throw", g.input_value("#text") == "1d20+1d4+2[Hero]", g.input_value("#text")); ok("they do not explode", (g.click("#explode"), g.input_value("#text"))[1] == "1d20!+1d4!+2[Hero]")
+    g.fill("#text", "2[Hero]"); g.press("#text", "Tab"); ok("no star for own dice alone", g.is_disabled("#explode")); roll(g) if False else (g.click("#roll"), g.wait_for_selector(".total", timeout=90000), g.wait_for_timeout(400)); ok("sum and symbols appear", g.locator(".total").count() == 1 and g.locator(".sum").count() == 1); ok("top sides are the drawn ones", all(d["want"] == d["shown"] for r in g.evaluate("rests") for d in r))
+    g.click("#openSaved"); g.fill("#saveName", "Test"); g.click("#saveForm button"); g.click("#savedList button:text('Copy link')"); g.wait_for_timeout(200); throw = g.evaluate("navigator.clipboard.readText()"); g.click("#savedDialog [data-close]")
+    g.click("#editOwn"); g.click(".sets button:text('Edit')"); g.fill("#ownDialog input >> nth=1", "Knight$&"); g.click("#ownDialog button:text('Done')"); g.wait_for_timeout(100); ok("renaming reaches throw and saved throws", g.input_value("#text") == "2[Knight$&]" and "2[Knight$&]" in g.evaluate("localStorage['dice-views']"), g.input_value("#text"))
+    g.reload(); ok("set, throw and row are remembered", g.input_value("#text") == "2[Knight$&]" and g.locator("#dice [data-own^=Knight]").count() == 1); g.click("#ownDice"); ok("the set's button brings the usual dice back", g.locator("#dice [data-sides='20']").count() == 1)
+    g.evaluate(SPY); g.click("#quick button"); g.wait_for_selector(".total", timeout=90000); ok("saved throw with own dice rolls", not g.errors, g.errors)
+    g.click("#ownDice"); g.click("#editOwn"); g.click("#ownDialog button:text('Without own dice')"); ok("without a set its dice leave the throw", g.input_value("#text") == "" and g.inner_text("#ownDice") == "Own dice", g.input_value("#text")); g.click("#quick button"); g.wait_for_selector(".total", timeout=90000); ok("a saved throw brings its set back", g.input_value("#text") == "2[Knight$&]")
+
+    g = page(393, 760, link=throw[len(url):], permissions=["clipboard-read"]); ok("a foreign set is shown first, from its top", g.evaluate("document.querySelector('#ownDialog').scrollTop") == 0 and g.is_visible("#ownDialog .shape") and "Quest" in g.inner_text("#ownDialog") and g.input_value("#text") == "1d20+1d4"); g.click("#ownDialog button:text('Cancel')"); ok("and can be refused", g.evaluate("JSON.parse(localStorage['dice-views'] ?? '{}').sets?.length ?? 0") == 0)
+    g.reload(); g.click("#ownDialog button:text-is('Add')"); ok("added, with the throw that came along", g.input_value("#text") == "2[Hero]", g.input_value("#text")); g.reload(); g.wait_for_timeout(200); ok("a known set is not asked for again", not g.is_visible("#ownDialog") and g.evaluate("JSON.parse(localStorage['dice-views']).sets.length") == 1)
+    g.goto("about:blank"); g.goto(url + "#~abc"); g.wait_for_timeout(200); ok("a broken link says so", "not a set" in g.inner_text("#ownDialog"))
+
+    evil = {"diceViews": 1, "name": "<img src=x onerror=window.bad=1>", "dice": [{"name": "\u202e<b>x</b>", "sides": 4, "colour": None, "faces": ["<", "\u202e\u200b", "S", ""]}]}
+    g = page(393, 760); g.click("#ownDice"); g.set_input_files("#ownDialog input[type=file]", {"name": "a.json", "mimeType": "application/json", "buffer": json.dumps(evil).encode()}); g.wait_for_timeout(200); shot(g, "33-foreign")
+    ok("texts of a foreign set stay texts", g.locator("#ownDialog img, #ownDialog b").count() == 0 and "\u202e" not in g.inner_text("#ownDialog") and g.evaluate("window.bad === undefined"), g.inner_text("#ownDialog"))
+    g.click("#ownDialog button:text('Cancel')"); g.click("#ownDice"); g.set_input_files("#ownDialog input[type=file]", {"name": "a.json", "mimeType": "application/json", "buffer": b"{"}); g.wait_for_timeout(200); ok("a wrong file says so", "not a set" in g.inner_text("#ownDialog")); ok("no errors", not g.errors, g.errors)
+
+    for skin in ("classic", "scifi", "dungeon"):
+        g = page(393, 760, link="#2[Courage]+2[Fate +/-];[Doom]+[Tiny]+[Eight];[Ten]+[Twenty]~" + code); g.click("#ownDialog button:text-is('Add')"); g.evaluate(f"document.querySelector('[data-skin={skin}]').click()"); g.evaluate(DRAWS % "[1, 3, 1, 3, 7, 2, 5, 6, 11]"); g.click("#roll"); g.wait_for_selector(".total", timeout=90000); g.wait_for_timeout(500); shot(g, f"34-own-{skin}")
+        ok(f"{skin}: symbols counted per group", tallies(g) == ["⚔ 3", "☠ 1", "☠ 1", "★ 1", "♣ 2", "⚔ 2", "☠ 2", "◆ 1", "◇ 1"] and sums(g) == [0], [tallies(g), sums(g)]); ok(f"{skin}: right sides up", all(d["want"] == d["shown"] for r in g.evaluate("rests") for d in r)); ok(f"{skin}: fits", fits(g) and not g.errors, g.errors)
+    g.click("#ownDice"); g.click("#ownDice"); ok("row of many own dice stays one line", g.evaluate("(l => new Set([...l].map(e => e.getBoundingClientRect().top)).size)(document.querySelectorAll('#dice .add'))") == 1)
+    for lang in ("en-GB", "de-DE"):
+        g = page(320, 640, link="#2[Doom]~" + code, locale=lang); shot(g, f"35-offer-{lang}"); ok(f"offer fits 320 px, {lang}", inside(g)); g.click("#ownDialog .roll"); g.click("#editOwn"); ok(f"list fits 320 px, {lang}", inside(g)); shot(g, f"36-list-{lang}"); g.click(".sets li:last-child button:last-child"); ok(f"designer fits 320 px, {lang}", inside(g)); shot(g, f"37-designer-{lang}")
+    g = page(393, 760, "#3[Doom]+2[Courage]~" + code, script=ASK % "granted"); g.click("#ownDialog .roll"); g.click("#full"); g.wait_for_timeout(400); g.click("#rollBar"); w0 = g.evaluate("[tray?.size?.w ?? 0]"); g.wait_for_selector("#top .total .tally", timeout=90000); g.wait_for_timeout(900); ok("full screen with own dice: rim in sight", g.evaluate(RIM)); shot(g, "38-own-full")
+    g = page(393, 760, start=False, script="HTMLCanvasElement.prototype.getContext = () => null;", link="#2[Doom]~" + code); g.click("#ownDialog .roll"); g.click("#roll"); g.wait_for_selector(".total", timeout=3000); ok("own dice work without 3D", g.locator("#result .numbers button").count() == 2)
 
     # --- found in the review of 2026-12-31 -----------------------------------------------------------
     where = lambda g: g.evaluate("tray.dice.map(d => ({ want: d.body.number, x: d.mesh.position.x, z: d.mesh.position.z, s: d.mesh.scale.x }))")
