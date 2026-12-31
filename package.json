@@ -1,0 +1,1 @@
+{"name":"dice-views","private":true,"type":"module","scripts":{"test":"node --test tools/test_*.js"}}

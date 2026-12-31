@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<!-- === CONTEXT ===
+Purpose:     Page and styles of Dice Views; behaviour is in app.js.
+Decisions:   One screen without menus: result on top, tray in the middle, buttons at the thumb.
+             Group colours: four custom properties, same order as SKIN.groups in tray.js; every group
+             also has its own mark, so colour never carries the meaning alone.
+Constraints: data-t / data-label hold the key of a text in lang/*.js; app.js fills them in.
+             'wasm-unsafe-eval' in the security policy is needed by Rapier (Safari 16 and later).
+             Relative addresses only: the page lives under /dice-views/.
+Invariants:  Inputs stay at 16 px or more, otherwise iOS zooms the page on focus.
+             The canvas needs touch-action: none, otherwise a swipe scrolls instead of throwing.
+=== END CONTEXT === -->
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Dice Views</title>
+<meta name="description" content="A dice tray for tabletop role-playing and board games: throw several dice, get them sorted and summed.">
+<meta name="theme-color" content="#1d130c">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<style>
+:root{color-scheme:dark;--bg:#1d130c;--panel:#2a1c12;--line:#57402c;--ink:#f5ead6;--soft:#c3ae92;--gold:#e0a526;--g0:#e0a526;--g1:#e5606a;--g2:#efe6d2;--g3:#7ea6ee}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip;-webkit-text-size-adjust:100%}
+h1,h2,p,ul,ol{margin:0;padding:0}ul,ol{list-style:none}
+button,input,select{font:inherit;color:inherit}
+button,select{min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);cursor:pointer;touch-action:manipulation}
+input{height:44px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:#140c07}
+button:disabled{opacity:.4;cursor:default}
+:focus-visible{outline:3px solid var(--gold);outline-offset:1px}
+[hidden]{display:none!important}
+.soft{color:var(--soft);font-size:14px}
+
+#app{height:100dvh;min-height:600px;display:grid;grid-template:auto auto minmax(200px,1fr) auto/minmax(0,1fr);padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+header{display:flex;align-items:center;gap:6px;padding:6px 12px 0}
+header h1{font:700 19px Georgia,"Times New Roman",serif;margin-right:auto;white-space:nowrap}
+header button{border:0;background:none;color:var(--soft);padding:0 8px}
+
+#result{padding:4px 12px 8px;min-height:84px;max-height:190px;overflow-y:auto;display:grid;align-content:safe center;gap:4px}
+.row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:8px}
+.mark{color:var(--c);font-size:15px;width:16px;text-align:center}
+.numbers{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+.numbers button{min-height:36px;min-width:36px;padding:0 6px;border-color:var(--c);line-height:1.05}
+.numbers button small{display:block;font-size:11px;color:var(--soft)}
+.numbers .no{opacity:.5;border-style:dashed;text-decoration:line-through}
+.numbers .held{background:var(--c);color:#1a1008}.numbers .held small{color:inherit}
+.sum{font:700 34px/1 Georgia,"Times New Roman",serif;font-variant-numeric:tabular-nums}
+.one .sum{font-size:60px}
+.many .numbers button{min-height:32px}
+
+#view{position:relative;overflow:hidden;background:#20120a}
+#view canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#note{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);width:max-content;max-width:92%;padding:6px 12px;border-radius:8px;background:#140c07e6;font-size:14px;text-align:center;pointer-events:none}
+#release{position:absolute;right:10px;top:10px;min-height:40px}
+
+#controls{display:grid;gap:8px;padding:10px 12px}
+#chips{display:flex;gap:6px;overflow-x:auto;min-height:44px}#groups,#quick{display:contents}
+#chips button{flex:none;white-space:nowrap;font-size:14px}
+#groups [aria-pressed=true]{border-color:var(--c);box-shadow:inset 0 0 0 1px var(--c)}
+#groups .mark{margin-right:6px}
+#dice{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;align-items:start}
+#dice div{display:grid;gap:4px}
+#dice button{padding:0;font-size:15px}
+#dice .add{min-height:50px;line-height:1.1}
+#dice .add b{display:block;color:var(--c);font-size:17px}
+#dice .less,#dice .keep{min-height:34px;font-size:13px}
+.line{display:flex;gap:6px}
+.line input{flex:1}
+#mod{display:flex;align-items:center}
+#mod output{min-width:38px;text-align:center;font-variant-numeric:tabular-nums}
+#mod button{width:40px;padding:0}
+#roll{flex:1;min-height:54px;background:var(--gold);border-color:var(--gold);color:#211303;font-weight:700;font-size:19px}
+#shake[aria-pressed=true]{border-color:var(--gold);color:var(--gold)}
+#problem{color:#ffb4a6}
+
+dialog{width:min(560px,94vw);max-height:86dvh;padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--ink)}
+dialog::backdrop{background:#000a}
+dialog h2{font:700 21px Georgia,"Times New Roman",serif;margin:0 0 10px}
+dialog h3{margin:14px 0 2px;font-size:16px}
+dialog li{display:flex;gap:6px;align-items:center;padding:6px 0;border-top:1px solid var(--line)}
+dialog li span{flex:1;overflow-wrap:anywhere}
+dialog form{display:flex;gap:6px;margin-bottom:10px}dialog form input{flex:1}
+dialog .end{display:flex;justify-content:flex-end;margin-top:14px}
+#lang{margin-left:8px}
+
+@media(min-width:900px){
+  #app{grid-template:auto minmax(0,1fr) auto/minmax(0,1fr) 400px}
+  header{grid-column:1/-1}
+  #view{grid-row:2/4}
+  #result{grid-area:2/2;align-content:start;max-height:none;padding:16px 20px}
+  #controls{grid-area:3/2;padding:16px 20px 20px}
+}
+/* phone held sideways, also after it turned while being shaken: Roll must stay in sight */
+@media(orientation:landscape) and (max-height:560px){
+  #app{min-height:0;grid-template:auto auto minmax(0,1fr)/minmax(0,1fr) 340px}
+  header{grid-area:1/2}
+  #view{grid-area:1/1/4/2}
+  #result{grid-area:2/2;max-height:104px;min-height:64px;padding:4px 12px}
+  #controls{grid-area:3/2;padding:6px 12px;overflow-y:auto;align-content:start}
+  #controls>.line:last-child{position:sticky;bottom:-6px;background:var(--bg);padding:4px 0 6px}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>Dice Views</h1>
+    <button id="openSaved" data-t="saved"></button>
+    <button id="openLast" data-t="last"></button>
+    <button id="openHelp" data-t="help"></button>
+  </header>
+  <section id="result" data-label="result"></section>
+  <div id="view">
+    <canvas id="tray" aria-hidden="true"></canvas>
+    <button id="release" data-t="release" hidden></button>
+    <p id="note" hidden></p>
+  </div>
+  <section id="controls" data-label="dice">
+    <div id="chips"><div id="groups"></div><div id="quick"></div></div>
+    <div id="dice"></div>
+    <div class="line">
+      <div id="mod"><button id="modLess" data-label="modLess">−</button><output id="modValue"></output><button id="modMore" data-label="modMore">+</button></div>
+      <input id="text" data-label="written" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="go">
+    </div>
+    <p id="problem" role="alert" hidden></p>
+    <div class="line">
+      <button id="shake" data-t="shake" aria-pressed="false" hidden></button>
+      <button id="roll" data-t="roll"></button>
+    </div>
+  </section>
+</div>
+<p id="spoken" aria-live="polite" style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)"></p>
+
+<dialog id="savedDialog"><h2 data-t="saved"></h2>
+  <form method="dialog" id="saveForm"><input id="saveName" maxlength="40" data-label="name"><button data-t="save"></button></form>
+  <p class="soft" id="saveWhat"></p>
+  <ul id="savedList"></ul>
+  <div class="end"><button data-close data-t="close"></button></div>
+</dialog>
+<dialog id="lastDialog"><h2 data-t="last"></h2><ol id="lastList"></ol>
+  <div class="end"><button data-close data-t="close"></button></div>
+</dialog>
+<dialog id="helpDialog"><h2 data-t="help"></h2>
+  <p><label><span data-t="language"></span><select id="lang"></select></label></p>
+  <div id="manual"></div>
+  <p class="soft" id="measured"></p>
+  <div class="end"><button data-close data-t="close"></button></div>
+</dialog>
+<script type="module" src="app.js"></script>
+</body>
+</html>

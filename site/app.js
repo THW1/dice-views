@@ -1,0 +1,322 @@
+// === CONTEXT ===
+// Purpose:     State and controls of Dice Views: which dice, one throw from tap to sum, holding,
+//              saved and last throws, shaking.
+// Decisions:   The written throw is the single form in which a throw is saved, linked and shown; buttons
+//              and text field both change `groups`.
+//              The sum appears only after the dice have come to rest, so it does not spoil the throw.
+//              A link fills in a throw but never rolls, so opening one has no effect of its own.
+//              The page must work without picture (no WebGL) and without physics (not loaded): the draw
+//              is the same, only the tumbling is missing.
+// Constraints: Motion access on iOS must be asked for directly in a tap, on every visit. If Shake was on
+//              last time, the first tap on Roll asks.
+// Invariants:  Changing the dice drops the last result and everything held (ids refer to the old throw).
+//              Stored data and links are read through core.parse; names are shown as plain text.
+// Related:     core.js (rules), throw.js (physics), tray.js (picture), shake.js, texts.js
+// Tests:       tools/test_page.py
+// === END CONTEXT ===
+import { SIDES, MAX_GROUPS, Problem, parse, format, hasRoom, draw, evaluate } from './core.js';
+import { loadPhysics, simulate } from './throw.js';
+import { Tray } from './tray.js';
+import { allowMotion, mustAsk, listen } from './shake.js';
+import { LANGUAGES, language, setLanguage, t, manual } from './texts.js';
+
+const $ = id => document.getElementById(id);
+const MARKS = ['●', '◆', '▲', '■'];
+const KEY = 'dice-views', MAX_LAST = 20;
+
+function el(tag, props = {}, ...children) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...children);
+  return e;
+}
+const colour = (e, group) => { e.style.setProperty('--c', `var(--g${group})`); return e; };
+
+// --- stored data ---------------------------------------------------------------------------------
+
+const readable = text => { try { return format(parse(text)); } catch { return null; } };
+function load() {
+  let raw = null;
+  try { raw = JSON.parse(localStorage.getItem(KEY)); } catch { /* no or broken storage: start fresh */ }
+  const list = x => (Array.isArray(x) ? x : []);
+  return {
+    saved: list(raw?.saved).filter(s => typeof s?.name === 'string' && readable(String(s.text))).map(s => ({ name: s.name.slice(0, 40), text: readable(String(s.text)) })),
+    last: list(raw?.last).filter(l => typeof l?.text === 'string' && Array.isArray(l.sums)).map(l => ({ text: l.text, sums: l.sums.map(Number) })).slice(0, MAX_LAST),
+    text: readable(String(raw?.text)) ?? '1d20+1d4',
+    shake: raw?.shake === true,
+  };
+}
+const store = load();
+function keep() { try { localStorage.setItem(KEY, JSON.stringify({ v: 1, ...store })); } catch { /* holds until the page is closed */ } }
+
+// --- state ---------------------------------------------------------------------------------------
+
+let groups = parse(store.text), selected = 0;
+let dice = null;                             // the last throw, null before it
+let busy = false, message = null, note = null, ms = null;
+let tray = null, physics = null, stopListening = null, stopRattle = null;
+const still = matchMedia('(prefers-reduced-motion: reduce)');
+
+const name = sides => `d${sides}`;
+const termOf = (g, sides) => g.terms.find(x => x.sides === sides && x.sign > 0);
+
+function changed({ fromText = false } = {}) {
+  dice = null; message = null;
+  selected = Math.min(selected, groups.length - 1);
+  store.text = format(groups) || store.text;
+  if (!fromText) $('text').value = format(groups);
+  keep(); preview(); show();
+}
+function use(text) { groups = parse(text); selected = 0; changed(); }
+
+// Before a throw the chosen dice lie in the tray, each showing its highest number.
+function preview() {
+  if (!tray) return;
+  tray.set(evaluate(groups, draw(groups).map(d => ({ ...d, value: d.sides }))).flatMap(g => g.dice.map(d => ({ ...d, counts: true }))));
+  tray.place(); tray.wake();
+}
+
+// Reads the text field. While typing (`quiet`) an unfinished throw is no error yet.
+// CTX: Runs on every key, so that leaving the field changes nothing. Rebuilding the buttons when the field
+//      loses the focus would swallow the tap that took it (found by tools/test_page.py).
+// Invariant: without a change of the dice only the message is updated here, no button is replaced.
+function readText(quiet = false) {
+  let good = true;
+  message = null;
+  try {
+    const next = parse($('text').value);
+    if (format(next) !== format(groups)) { groups = next; selected = 0; changed({ fromText: true }); }
+  } catch (e) {
+    if (!(e instanceof Problem)) throw e;
+    good = false;
+    if (!quiet) message = e;
+  }
+  showMessage();
+  return good;
+}
+
+// --- one throw -----------------------------------------------------------------------------------
+
+const arranged = real => evaluate(groups, dice).flatMap(g => g.dice.map(d => (real ? d : { ...d, counts: true })));
+
+async function roll({ dir = [0, -1], force = 1 } = {}) {
+  if (busy) { if (tray) tray.skip = true; return; }
+  stopRattle?.(); stopRattle = null;         // Roll tapped in the middle of shaking
+  if (!readText()) { preview(); return; }
+  const held = dice?.filter(d => d.held) ?? [];
+  if (dice && held.length === dice.length) { message = new Problem('allHeld'); show(); return; }
+  busy = true; message = null; note = null;
+  dice = draw(groups, held);
+  try {
+    if (tray && !still.matches) {
+      note = 'loading'; show();
+      const ready = await physics;
+      note = ready ? null : 'noPhysics'; show();
+      tray.set(arranged(false));
+      if (ready) {
+        const run = simulate(tray.dice.filter(d => !d.held).map(d => d.body.sides), tray.arena(), dir, force);
+        ms = run.ms;
+        await tray.play(run);
+      }
+    }
+  } finally { busy = false; }
+  const result = evaluate(groups, dice);
+  store.last = [{ text: format(groups), sums: result.map(g => g.sum) }, ...store.last].slice(0, MAX_LAST);
+  keep();
+  if (tray) { tray.set(arranged(true)); tray.place(); tray.wake(); }
+  if (!note && store.last.length < 3) {      // a hint for the first throws; goes away, as it may cover dice
+    note = 'shelf';
+    setTimeout(() => { if (note === 'shelf') { note = null; $('note').hidden = true; } }, 4000);
+  }
+  show();
+  $('spoken').textContent = result.map(g => t('spoken', { sum: g.sum, parts: g.dice.map(d => t('die', d)).join(', ') })).join('; ');
+}
+
+function toggle(id, what) {
+  if (busy || !dice) return;
+  const d = dice.find(x => x.id === id);
+  d[what] = !d[what];
+  if (what === 'out' && d.out) d.held = false;
+  if (what === 'held' && d.held) d.out = false;
+  note = null; message = null;
+  if (tray) { tray.set(arranged(true)); tray.lineUp(still.matches ? 0 : 0.25); }
+  show();
+}
+
+// --- controls ------------------------------------------------------------------------------------
+
+function showResult() {
+  const box = $('result');
+  if (busy || !dice) {
+    box.className = '';
+    box.replaceChildren(el('p', { className: 'soft', textContent: busy ? t('rolling') : format(groups) ? t('ready', { text: format(groups) }) : t('start') }));
+    return;
+  }
+  const result = evaluate(groups, dice);
+  box.className = result.length > 1 ? 'many' : 'one';
+  box.replaceChildren(...result.map((g, i) => {
+    const numbers = el('div', { className: 'numbers' }, ...g.dice.map(d => {
+      const state = d.held ? 'held' : d.out ? 'leftOut' : d.counts ? null : 'dropped';
+      const b = el('button', { title: t('numberTitle'), className: d.held ? 'held' : d.counts ? '' : 'no', onclick: () => toggle(d.id, 'out') },
+        `${d.sign < 0 ? '−' : ''}${d.value}`, el('small', { textContent: name(d.sides) }));
+      b.dataset.id = d.id;
+      b.setAttribute('aria-label', t('die', d) + (state ? `, ${t(state)}` : ''));
+      b.setAttribute('aria-keyshortcuts', 'h');
+      b.onkeydown = e => { if (e.key.toLowerCase() === 'h') { toggle(d.id, 'held'); $('result').querySelector(`[data-id="${d.id}"]`)?.focus(); } };
+      return b;
+    }));
+    if (g.mod) numbers.append(el('span', { textContent: g.mod < 0 ? `− ${-g.mod}` : `+ ${g.mod}` }));
+    return colour(el('div', { className: 'row' }, el('span', { className: 'mark', textContent: MARKS[i] }), numbers, el('span', { className: 'sum', textContent: String(g.sum).replace('-', '−') })), i);
+  }));
+}
+
+function showControls() {
+  $('groups').replaceChildren(...(groups.length < 2 ? [] : groups).map((g, i) => {     // one group is what the text field shows
+    const text = format([g]) || t('empty');
+    const b = el('button', { onclick: () => { selected = i; show(); } }, el('span', { className: 'mark', textContent: MARKS[i] }), text);
+    b.setAttribute('aria-pressed', i === selected); b.setAttribute('aria-label', t('group', { n: i + 1, text }));
+    return colour(b, i);
+  }));
+  if (groups.length < MAX_GROUPS && groups.every(g => g.terms.length)) $('groups').append(el('button', {
+    id: 'newGroup', textContent: t('newGroup'), onclick: () => { groups.push({ terms: [], mod: 0 }); selected = groups.length - 1; show(); },
+  }));
+
+  const g = groups[selected];
+  $('dice').replaceChildren(...SIDES.map(sides => {
+    const term = termOf(g, sides), die = name(sides);
+    const add = el('button', { className: 'add', disabled: busy || !hasRoom(groups, sides), onclick: () => {
+      if (term) term.n++; else g.terms.push({ n: 1, sides, sign: 1, keep: null });
+      changed();
+    } }, ...(term ? [el('b', { textContent: `${term.n}×` })] : []), die);
+    add.setAttribute('aria-label', t('add', { die })); add.dataset.sides = sides;
+    const column = colour(el('div', {}, add), selected);
+    {
+      const less = el('button', { className: 'less', textContent: '−', disabled: busy || !term, onclick: () => {
+        if (--term.n < 1) g.terms.splice(g.terms.indexOf(term), 1);
+        else if (term.keep && (term.n < 2 || term.keep.n > term.n)) term.keep = null;
+        if (!g.terms.length && groups.length > 1) groups.splice(selected, 1);
+        changed();
+      } });
+      less.setAttribute('aria-label', t('less', { die }));
+      if (!term) less.style.visibility = 'hidden';     // keeps its place, so the tray does not jump
+      column.append(less);
+    }
+    if (term?.n > 1) {
+      const what = term.keep ? `${t(term.keep.high ? 'keepHigh' : 'keepLow')}${term.keep.n > 1 ? ` ${term.keep.n}` : ''}` : t('keepAll');
+      const which = el('button', { className: 'keep', textContent: what, disabled: busy, onclick: () => {
+        term.keep = !term.keep ? { high: true, n: 1 } : term.keep.high ? { high: false, n: term.keep.n } : null;
+        changed();
+      } });
+      which.setAttribute('aria-label', t('keep', { die, what }));
+      column.append(which);
+    }
+    return column;
+  }));
+  $('modValue').textContent = g.mod < 0 ? `−${-g.mod}` : `+${g.mod}`;
+  $('modLess').disabled = $('modMore').disabled = busy || !g.terms.length;
+  $('text').disabled = busy;
+  $('roll').textContent = t(dice && !busy ? 'again' : 'roll');
+  $('release').hidden = busy || !dice?.some(d => d.held);
+  $('quick').hidden = !store.saved.length;
+  $('quick').replaceChildren(...store.saved.map(s => el('button', { textContent: s.name, disabled: busy, onclick: () => { use(s.text); tapRoll(); } })));
+  showMessage();
+  $('note').hidden = !note;
+  $('note').textContent = note ? t(note) : '';
+  $('shake').setAttribute('aria-pressed', !!stopListening);
+}
+
+function showMessage() {
+  $('problem').hidden = !message;
+  $('problem').textContent = message ? t(message.key, message.values) : '';
+}
+
+function showDialogs() {
+  const text = format(groups);
+  $('saveWhat').textContent = text ? t('saveWhat', { text }) : t('noDice');
+  $('savedList').replaceChildren(...store.saved.map((s, i) => el('li', {},
+    el('span', {}, s.name, el('br'), el('span', { className: 'soft', textContent: s.text })),
+    el('button', { textContent: t('link'), onclick: async e => {
+      const link = `${location.origin}${location.pathname}#${s.text.replaceAll(' ', '')}`, b = e.currentTarget;
+      try { await navigator.clipboard.writeText(link); b.textContent = t('copied'); } catch { b.replaceWith(el('input', { value: link, readOnly: true })); }
+    } }),
+    el('button', { textContent: t('remove'), onclick: () => { store.saved.splice(i, 1); keep(); show(); } }))));
+  if (!store.saved.length) $('savedList').append(el('li', { className: 'soft', textContent: t('nothingSaved') }));
+  $('lastList').replaceChildren(...store.last.map(l => el('li', {}, el('span', { textContent: l.text }), el('b', { textContent: l.sums.join(' | ') }))));
+  if (!store.last.length) $('lastList').append(el('li', { className: 'soft', textContent: t('nothingThrown') }));
+  $('manual').replaceChildren(...manual().flatMap(([title, body]) => [el('h3', { textContent: title }), el('p', { textContent: body })]));
+  $('measured').textContent = ms === null ? '' : t('measured', { ms: Math.round(ms) });
+}
+
+function show() { showResult(); showControls(); showDialogs(); }
+
+function showTexts() {
+  document.documentElement.lang = language();
+  for (const e of document.querySelectorAll('[data-t]')) e.textContent = t(e.dataset.t);
+  for (const e of document.querySelectorAll('[data-label]')) e.setAttribute('aria-label', t(e.dataset.label === 'name' ? 'name_' : e.dataset.label));
+  $('saveName').placeholder = t('name_');
+  $('lang').replaceChildren(...Object.entries(LANGUAGES).map(([code, l]) => el('option', { value: code, textContent: l.name, selected: code === language() })));
+  show();
+}
+
+// --- shaking -------------------------------------------------------------------------------------
+
+function onShake({ type, force }) {
+  if (type === 'start') {
+    if (busy || document.querySelector('dialog[open]') || !readText() || (dice && dice.every(d => d.held))) return;
+    document.activeElement?.blur();          // iOS offers "undo typing" on a shake while a field is active
+    note = null; show();
+    if (tray && !still.matches) stopRattle = tray.rattle(); else stopRattle = () => {};
+  } else if (stopRattle) {
+    stopRattle(); stopRattle = null;
+    const a = (Math.random() - 0.5) * 1.2;
+    roll({ dir: [Math.sin(a), -Math.cos(a)], force });
+  }
+}
+async function switchShake(on) {
+  if (!on) { stopListening?.(); stopListening = null; store.shake = false; note = null; keep(); show(); return; }
+  if (!await allowMotion()) { store.shake = false; note = 'shakeRefused'; keep(); show(); return; }
+  stopListening = listen(onShake, () => { stopListening = null; store.shake = false; note = 'noSensor'; keep(); show(); });
+  store.shake = true; note = 'shakeOn'; keep(); show();
+}
+function tapRoll() {
+  if (store.shake && !stopListening && mustAsk()) switchShake(true);
+  roll();
+}
+
+// --- start ---------------------------------------------------------------------------------------
+
+$('roll').onclick = tapRoll;
+$('text').oninput = () => readText(true);
+$('text').onchange = () => readText();
+$('text').onkeydown = e => { if (e.key === 'Enter') { e.currentTarget.blur(); tapRoll(); } };
+for (const [id, by] of [['modLess', -1], ['modMore', 1]]) $(id).onclick = () => { const g = groups[selected]; g.mod = Math.max(-999, Math.min(999, g.mod + by)); changed(); };
+$('release').onclick = () => { for (const d of dice) d.held = false; tray?.set(arranged(true)); tray?.lineUp(still.matches ? 0 : 0.25); show(); };
+$('shake').onclick = () => switchShake(!stopListening);
+for (const [button, dialog] of [['openSaved', 'savedDialog'], ['openLast', 'lastDialog'], ['openHelp', 'helpDialog']]) $(button).onclick = () => { readText(); $(dialog).showModal(); };
+for (const b of document.querySelectorAll('[data-close]')) b.onclick = () => b.closest('dialog').close();
+$('saveForm').onsubmit = e => {
+  e.preventDefault();
+  const text = format(groups), title = $('saveName').value.trim() || text;
+  if (!text) return;
+  store.saved = [...store.saved.filter(s => s.name !== title), { name: title.slice(0, 40), text }];
+  $('saveName').value = ''; keep(); show();
+};
+$('lang').onchange = e => { setLanguage(e.target.value); showTexts(); };
+function readLink() {
+  if (location.hash.length < 2 || busy) return;
+  let text = location.hash.slice(1);
+  try { text = decodeURIComponent(text); } catch { /* a bare % as in d%: take it as it is */ }
+  $('text').value = text;
+  if (readText()) $('text').value = format(groups);
+}
+addEventListener('hashchange', readLink);
+
+$('text').value = format(groups);
+try {
+  tray = new Tray($('tray'), { onTap: id => toggle(id, 'held'), onThrow: (dir, force) => roll({ dir, force }) });
+} catch (e) { console.warn('No 3D picture:', e); note = 'noPicture'; }
+$('shake').hidden = !(typeof DeviceMotionEvent !== 'undefined' && isSecureContext && matchMedia('(pointer: coarse)').matches);
+showTexts(); preview(); readLink();
+if (store.shake && !$('shake').hidden && !mustAsk()) switchShake(true);
+// After the first picture, so the buttons do not wait for the download.
+physics = tray ? new Promise(done => { setTimeout(done, 50); }).then(loadPhysics).then(() => true, e => { console.warn('No physics:', e); return false; }) : Promise.resolve(false);
+if (new URL(import.meta.url).search && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(e => console.warn('No offline use:', e));
