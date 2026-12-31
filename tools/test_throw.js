@@ -26,6 +26,27 @@ test('throws of all sizes end flat inside the tray', () => {
   for (const n of [1, 2, 5, 10, 20]) for (let i = 0; i < 40; i++) check(mix(n + i % 6).slice(i % 6), TRAYS[i % 4], [0, -1], 1, n * 1000 + i);
 });
 test('100 throws of 30 dice', () => { for (let i = 0; i < 100; i++) check(mix(30), TRAYS[i % 3], [0, -1], 1, i); });
+// Highest rise (cm) of a die after it had been at rest for a moment.
+function hop({ frames, count }, n) {
+  let most = 0;
+  for (let i = 0; i < n; i++) {
+    const at = (k, c) => frames[(k * n + i) * 7 + c], still = k => Math.hypot(...[0, 1, 2].map(c => at(k, c) - at(k - 12, c))) < 0.02;
+    let low = null;
+    for (let k = 12; k < count; k++) {
+      if (low === null) { if (still(k)) low = at(k, 1); continue; }
+      most = Math.max(most, at(k, 1) - low); low = Math.min(low, at(k, 1));
+    }
+  }
+  return most;
+}
+test('no hop: up to 12 dice at rest do not jump up again, also in a corner', () => {
+  let hops = 0;
+  for (let i = 0; i < 400; i++) {
+    const n = 1 + i % 12, run = check(mix(n), TRAYS[i % 4], [[0, -1], [0.7071, -0.7071], [-0.7071, 0.7071]][i % 3], [1, 1.2, 1.5][i % 3], 5000 + i);
+    hops += run.knocks > 0 || hop(run, n) > 0.6;
+  }
+  assert.ok(hops <= 6, `${hops} of 400`);
+});
 test('any direction and force', () => {
   for (let i = 0; i < 60; i++) { const a = i / 60 * 2 * Math.PI; check(mix(1 + i % 12), TRAYS[i % 4], [Math.cos(a), Math.sin(a)], [0.6, 1, 1.5][i % 3], i); }
 });

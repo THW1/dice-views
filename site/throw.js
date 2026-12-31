@@ -2,8 +2,12 @@
 // Purpose:     Simulates one throw completely and returns it as a recording for tray.js to play.
 // Decisions:   The physics gets shapes and a direction, never the drawn values. It may therefore repeat
 //              or nudge a throw as it likes without touching the odds.
-//              Dice that lean or lie on others are normal (every second throw of ten dice). They get a
-//              small knock from below, as if someone taps the tray; if that fails, a new throw is made.
+//              Dice that lean or lie on others are normal (every second throw of eight dice). In this order:
+//              1. a leaning die and what it leans on lose their grip and slip apart along the floor;
+//              2. if a die still leans, another throw is computed and the better one shown;
+//              3. only with many dice (16 or more) a die may still need a knock from below (a visible hop).
+//              Until 2026-12-31 every leaning die was knocked; Thomas saw dice hop in the corner. Smoother
+//              walls were tried as well and made it worse with many dice.
 //              Hits for the sound are read from sudden changes of speed. Rapier's contact events would name
 //              every touch, also those of a die rolling along.
 //              Rapier instead of cannon-es: cannon-es let 36 of 60 throws of ten dice shake for over 8 s
@@ -17,7 +21,12 @@ import { SHAPES, scale, topFace } from './shapes.js';
 
 const STEP = 1 / 120, G = 981;
 const MAX_STEPS = 8 / STEP, REST_STEPS = 12;       // at rest = slow for 0.1 s
+const LEAN = 3, SLIP = 60, SLIPS = 3;              // steps a die leans before it slips, steps it may slip, how often
+const PUSH = 20;                                   // cm/s sideways, away from the wall or die it leans on
+const NEAR = 2.7;                                  // cm between two dice that can touch
+const GRIP = 0.35;                                 // friction of a die
 const KNOCKS = 8, ATTEMPTS = 3;
+const WORK = 6000;                                 // dice x steps after which no better throw is sought (some 60 ms)
 const ROUND = 0.06;                                // radius of the edges
 const FLAT = 3;                                    // degrees off that still count as lying flat
 const HARD = 25, HARDEST = 260;                    // cm/s changed within one step: quietest and loudest hit
@@ -75,13 +84,13 @@ function attempt(sides, tray, dir, force, rnd) {
   wall(w / 2 + T, T, l / 2 + T, 0, -T, 0);
   for (const s of [-1, 1]) { wall(T, H, l / 2 + 2 * T, s * (w / 2 + T), H, 0); wall(w / 2 + 2 * T, H, T, 0, H, s * (l / 2 + T)); }
 
-  const shapes = sides.map(s => SHAPES[s]);
+  const shapes = sides.map(s => SHAPES[s]), skins = [];
   const all = start(sides, tray, dir, force, rnd).map((s, i) => {
     const { corners, inner } = shapes[i], k = (inner - ROUND) / inner;
     const body = world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(...s.p)
       .setRotation({ x: s.q[0], y: s.q[1], z: s.q[2], w: s.q[3] }).setLinvel(...s.v).setAngvel({ x: s.w[0], y: s.w[1], z: s.w[2] }).setCcdEnabled(true));
-    world.createCollider(R.ColliderDesc.roundConvexHull(new Float32Array(corners.flatMap(c => scale(c, k))), ROUND)
-      .setDensity(1.2).setFriction(0.35).setRestitution(0.4), body);
+    skins.push(world.createCollider(R.ColliderDesc.roundConvexHull(new Float32Array(corners.flatMap(c => scale(c, k))), ROUND)
+      .setDensity(1.2).setFriction(GRIP).setRestitution(0.4), body));
     return body;
   });
   const rotation = b => { const q = b.rotation(); return [q.x, q.y, q.z, q.w]; };
@@ -96,19 +105,47 @@ function attempt(sides, tray, dir, force, rnd) {
       if (jolt[i] < HARD || n - lastHit[i] < HIT_GAP) return;
       lastHit[i] = n;
       const p = all[i].translation(), near = 1.6;
-      const other = all.some((b, j) => { const q = b.translation(); return j !== i && jolt[j] >= HARD && Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z) < 2.7; });
+      const other = all.some((b, j) => { const q = b.translation(); return j !== i && jolt[j] >= HARD && Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z) < NEAR; });
       const kind = other ? 'die' : Math.abs(p.x) > w / 2 - near || Math.abs(p.z) > l / 2 - near ? 'wood' : 'felt';
       hits.push({ at: n + 1, kind, strength: Math.min(1, jolt[i] / HARDEST) });
     });
   };
   const record = () => { for (const b of all) { const p = b.translation(); frames.push(p.x, p.y, p.z, ...rotation(b)); } };
   record();
+  // CTX: Lets leaning dice slip apart instead of lifting them.
+  // Invariant: a die gets its grip back once it lies flat; without grip it would slide about for seconds.
+  const slips = all.map(() => ({ leaning: 0, left: 0, least: 0, used: 0 }));
+  const setGrip = (i, on) => { skins[i].setFriction(on ? GRIP : 0); skins[i].setFrictionCombineRule(on ? R.CoefficientCombineRule.Average : R.CoefficientCombineRule.Min); };
+  const loosen = (i, least) => { Object.assign(slips[i], { left: SLIP, least }); setGrip(i, false); all[i].wakeUp(); };
+  const slip = () => all.forEach((b, i) => {
+    const s = slips[i];
+    if (s.left) {
+      s.left--; s.least--;
+      if (!s.left || (s.least <= 0 && !bad(b, i))) { s.left = 0; setGrip(i, true); }
+      return;
+    }
+    s.leaning = s.used < SLIPS && slow(b) && bad(b, i) ? s.leaning + 1 : 0;
+    if (s.leaning < LEAN) return;
+    s.leaning = 0; s.used++;
+    loosen(i, 0);
+    const p = b.translation(), wallward = (x, half) => (Math.abs(x) > half - 1.6 ? -Math.sign(x) : 0);
+    let x = wallward(p.x, w / 2), z = wallward(p.z, l / 2);
+    all.forEach((c, j) => {
+      const q = c.translation(), dx = p.x - q.x, dz = p.z - q.z, far = Math.hypot(dx, dz);
+      if (j === i || Math.hypot(far, p.y - q.y) > NEAR) return;
+      if (far > 0.01) { x += dx / far; z += dz / far; }
+      if (!slips[j].left && slow(c)) loosen(j, 20);
+    });
+    const k = b.mass() * PUSH / (Math.hypot(x, z) || 1);
+    b.applyImpulse({ x: x * k, y: 0, z: z * k }, true);
+  });
   let rest = 0, knocks = 0, ok = false;
   for (let n = 0; n < MAX_STEPS; n++) {
     world.step();
     record();
     listen(n);
-    rest = all.every(slow) ? rest + 1 : 0;
+    slip();
+    rest = all.every(slow) && !slips.some(s => s.left) ? rest + 1 : 0;
     if (rest < REST_STEPS) continue;
     const leaning = all.filter(bad);
     if (!leaning.length) { ok = true; break; }
@@ -129,8 +166,13 @@ function attempt(sides, tray, dir, force, rnd) {
 // the face each die ends on. `hits` are the impacts in order: { at: step, kind: felt|wood|die, strength: 0..1 }.
 export function simulate(sides, tray, dir = [0, -1], force = 1, seed = Math.random() * 2 ** 32) {
   const rnd = numbers(seed), t0 = performance.now();
-  let run, tries = 0;
-  do run = attempt(sides, tray, dir, force, rnd); while (!run.ok && ++tries < ATTEMPTS);
+  let run, tries = 0, work = 0;
+  for (;;) {
+    const next = attempt(sides, tray, dir, force, rnd);
+    if (!run || (next.ok && (!run.ok || next.knocks < run.knocks))) run = next;
+    tries++; work += next.frames.length / 7;
+    if (run.ok ? !run.knocks || work > WORK : tries >= ATTEMPTS) break;
+  }
   const count = run.frames.length / 7 / sides.length, last = (count - 1) * sides.length * 7;
   return {
     step: STEP, count, frames: run.frames, hits: run.hits, ok: run.ok, knocks: run.knocks, ms: performance.now() - t0,
