@@ -8,8 +8,9 @@
 //              Drawn only while something moves (wake), to spare the battery.
 // Constraints: Lengths in cm as in throw.js. three.js is reduced to the parts listed in tools/vendor.sh.
 // Invariants:  Ink and body of a group must differ clearly in lightness; the numbers are the result.
-//              In full screen the bars lie over the tray (`cover`). Dice may roll under them, but resting
-//              places and the shelf stay clear of them.
+//              In full screen the whole tray with its rim lies between the two bars (`frame`), so no die
+//              ever rolls out of sight. The bars let the table with its ornaments shine through.
+//              An open dice panel (`panel`) hides the near part for a while; resting dice move out of its way.
 //              Held dice lie on a shelf outside the part of the tray that is simulated.
 // Related:     throw.js (recording: 7 numbers per die and step), shapes.js (geometry).
 // Tests:       tools/test_page.py (browser)
@@ -24,7 +25,7 @@ export const SKIN = {
     { body: '#efe6d2', ink: '#20160c' },     // bone
     { body: '#1d4a94', ink: '#eef4ff' },     // blue
   ],
-  felt: '#1c4a38', wood: '#5d3518', roughness: 0.42, metalness: 0,
+  felt: '#1c4a38', wood: '#5d3518', table: '#6b4a33', inlay: '#d9a441', roughness: 0.42, metalness: 0,
 };
 const SPEED = 0.55;                          // of real time; to be set by eye
 const LONGEST = 3.6;                         // s; longer recordings are played faster
@@ -150,6 +151,34 @@ const woodPicture = () => noise(256, (g, n) => {
   for (let y = 0; y < n; y += 2) { g.fillStyle = `rgba(${Math.random() < 0.5 ? '0,0,0' : '255,190,120'},${0.16 * Math.random()})`; g.fillRect(0, y, n, 1 + 2 * Math.random()); }
 });
 
+// Inlaid band: a d20 in the middle, a vine with curls and leaves running out to both sides.
+const INLAY = 7;                             // width to height
+function inlayPicture() {
+  const h = 200, w = h * INLAY, c = Object.assign(document.createElement('canvas'), { width: w, height: h }), g = c.getContext('2d');
+  g.strokeStyle = g.fillStyle = SKIN.inlay; g.lineWidth = 5; g.lineJoin = g.lineCap = 'round';
+  const line = (...p) => { g.beginPath(); p.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke(); };
+  const at = (r, deg) => [r * Math.sin(deg * Math.PI / 180), -r * Math.cos(deg * Math.PI / 180)];
+  g.translate(w / 2, h / 2);
+  const six = [0, 60, 120, 180, 240, 300].map(d => at(82, d)), three = [0, 120, 240].map(d => at(46, d));
+  line(...six, six[0]); line(...three, three[0]);
+  three.forEach((p, i) => { for (const k of [2 * i - 1, 2 * i, 2 * i + 1]) line(p, six[(k + 6) % 6]); });
+  for (const side of [-1, 1]) {
+    g.save(); g.scale(side, 1);
+    const stem = x => 34 * Math.sin((x - 100) / 82 * Math.PI) * (1 - (x - 100) / 900);
+    line(...Array.from({ length: 124 }, (_, i) => [100 + i * 4, stem(100 + i * 4)]));
+    for (let k = 0; k < 6; k++) {            // at each bend a curl to the hollow side and a leaf to the other
+      const x = 141 + k * 82, y = stem(x), up = y > 0 ? -1 : 1, size = 1 - k * 0.09;
+      line(...Array.from({ length: 40 }, (_, i) => { const a = i / 39 * 3.3 * Math.PI, r = 30 * size * (1 - i / 48); return [x + 4 + r * Math.sin(a), y + up * (30 * size - r * Math.cos(a))]; }));
+      g.beginPath(); g.moveTo(x - 6, y - up * 5); g.quadraticCurveTo(x - 4, y - up * 36 * size, x + 30 * size, y - up * 38 * size); g.quadraticCurveTo(x + 24 * size, y - up * 8, x - 6, y - up * 5); g.fill();
+    }
+    g.beginPath(); g.arc(612, 0, 8, 0, 7); g.fill(); line([634, 0], [684, 0]);
+    g.restore();
+  }
+  const t = new T.CanvasTexture(c);
+  t.colorSpace = T.SRGBColorSpace; t.anisotropy = 8;
+  return t;
+}
+
 export class Tray {
   // onTap(id of the die, or null beside them), onThrow([x, z], force) after a swipe.
   constructor(canvas, { onTap, onThrow }) {
@@ -168,7 +197,8 @@ export class Tray {
     this.lamp.shadow.bias = -0.0008; this.lamp.shadow.normalBias = 0.03;
     this.scene.add(this.lamp, this.lamp.target);
     this.reflections();
-    this.cover = { top: 0, bottom: 0 };      // px of the picture under the bars
+    this.frame = { top: 0, bottom: 0 };      // px of the picture under the bars
+    this.panel = 0;                          // px above the lower bar that an open panel hides
     this.full = false;
     this.dice = [];                          // { id, body, mesh, group, held, counts }
     this.box = new T.Group();
@@ -201,9 +231,12 @@ export class Tray {
     this.wake();
   }
 
+  // Share of the picture's height between the bars.
+  open() { return Math.max(0.2, 1 - (this.frame.top + this.frame.bottom) / (this.canvas.parentElement.clientHeight || 1)); }
+
   // Size of the tray for the shape of the screen; always the same area.
   fit() {
-    const aspect = Math.max(0.46, Math.min(2.2, this.camera.aspect * 1.04));
+    const aspect = Math.max(0.46, Math.min(2.2, this.camera.aspect * (this.full ? 0.93 : 1.04) / this.open()));
     this.size = { w: Math.sqrt(AREA * aspect), l: Math.sqrt(AREA / aspect) };
     const { w, l } = this.size, { wide, high } = RIM;
     for (const m of this.box.children) m.geometry.dispose();
@@ -216,13 +249,34 @@ export class Tray {
       const side = new T.Mesh(new T.BoxGeometry(a, high, c), wood);
       side.position.set(x, high / 2, z); side.castShadow = side.receiveShadow = true; this.box.add(side);
     }
+    this.aim();
+    this.table();
     const r = Math.hypot(w, l) / 2 + 2, s = this.lamp.shadow.camera;
     this.lamp.position.set(-24, 28, -12);          // from the side: from above it would shine on the top numbers
     Object.assign(s, { left: -r, right: r, top: r, bottom: -r, near: 5, far: 80 }); s.updateProjectionMatrix();
-    this.aim();
   }
 
-  // Camera steeply above, as near as the whole rim allows.
+  // The table around the tray, with an inlaid ornament in each strip that a bar covers.
+  table() {
+    const { w, l } = this.size, top = once('table', () => { const map = woodPicture(); map.repeat.set(3, 3); return new T.MeshStandardMaterial({ map, color: SKIN.table, roughness: 0.8 }); });
+    const flat = (a, b, z, y, material) => {
+      const m = new T.Mesh(new T.PlaneGeometry(a, b), material);
+      m.rotation.x = -Math.PI / 2; m.position.set(0, y, z); m.receiveShadow = true; this.box.add(m);
+    };
+    flat(160, 160, 0, -0.05, top);
+    const h = this.canvas.parentElement.clientHeight || 1, inlay = once('inlay', () => new T.MeshStandardMaterial({ map: inlayPicture(), transparent: true, roughness: 0.4 }));
+    for (const [px, from, to] of [[this.frame.top, this.groundAt(1), this.groundAt(1 - 2 * this.frame.top / h)], [this.frame.bottom, this.groundAt(-1 + 2 * this.frame.bottom / h), this.groundAt(-1)]]) {
+      const deep = to - from, wide = Math.min(w + 2 * RIM.wide, deep * 0.8 * INLAY);
+      if (px / h > 0.02 && deep > 0.5) flat(wide, wide / INLAY, (from + to) / 2, 0, inlay);
+    }
+  }
+  // z of the table at a height of the picture (1 = upper edge, -1 = lower edge).
+  groundAt(y) {
+    const p = this.camera.position, d = new T.Vector3(0, y, 0.5).unproject(this.camera).sub(p);
+    return p.z - d.z * p.y / d.y;
+  }
+
+  // Camera steeply above, as near as the whole rim allows between the bars.
   aim() {
     const { w, l } = this.size, x = w / 2 + RIM.wide, z = l / 2 + RIM.wide, tilt = this.full ? 0.1 : 0.24, dir = new T.Vector3(0, 1, tilt).normalize();     // full screen: flatter, so the tray fills it
     this.camera.updateProjectionMatrix();
@@ -231,11 +285,12 @@ export class Tray {
       this.camera.lookAt(0, 0, zc); this.camera.updateMatrixWorld();
       return [[-x, -z], [x, -z], [-x, z], [x, z]].map(([a, b]) => new T.Vector3(a, RIM.high, b).project(this.camera));
     };
+    const h = this.canvas.parentElement.clientHeight || 1, high = 1 - 2 * this.frame.top / h, deep = -1 + 2 * this.frame.bottom / h, mid = (high + deep) / 2, half = Math.max(0.1, (high - deep) / 2);
     let near = 20, far = 200, zc = 0;
-    for (let i = 0; i < 24; i++) {
+    for (let i = 0; i < 40; i++) {
       const d = (near + far) / 2, p = seen(d, zc), top = Math.max(...p.map(q => q.y)), low = Math.min(...p.map(q => q.y));
-      zc -= (top + low) / 2 * d * 0.24;      // centre it: the near edge looks bigger than the far one
-      if (p.every(q => Math.abs(q.x) < 0.995) && (top - low) / 2 < 0.995) far = d; else near = d;
+      zc -= ((top + low) / 2 - mid) * d * 0.24;      // centre it: the near edge looks bigger than the far one
+      if (p.every(q => Math.abs(q.x) < 0.995) && (top - low) / 2 < 0.995 * half) far = d; else near = d;
     }
     seen(far, zc);
   }
@@ -259,15 +314,16 @@ export class Tray {
     return n ? Math.ceil(n / Math.floor(this.size.w / SHELF_PITCH)) * SHELF_PITCH + 0.2 : 0;
   }
 
-  // The covered strips at the far and near edge in cm.
-  covered() {
-    const h = this.canvas.parentElement.clientHeight || 1, cm = px => (px ? Math.max(0, px / h * (this.size.l + 2 * RIM.wide) - RIM.wide) : 0);
-    return { far: cm(this.cover.top), near: cm(this.cover.bottom) };
+  // Depth in cm at the near edge that an open panel hides; ignored where too little would be left.
+  hidden() {
+    if (!this.panel) return 0;
+    const h = this.canvas.parentElement.clientHeight || 1, cm = this.panel / (h * this.open()) * (this.size.l + 2 * RIM.wide) - RIM.wide;
+    return cm > 0 && this.size.l - cm - this.shelfDepth() > 4 ? cm : 0;
   }
 
   // Resting places: rows per group in the middle, held dice on the shelf at the near edge.
   places() {
-    const { w, l } = this.size, shelf = this.shelfDepth(), { far, near } = this.covered(), free = l - shelf - far - near;
+    const { w, l } = this.size, shelf = this.shelfDepth(), near = this.hidden(), free = l - shelf - near;
     const loose = this.dice.filter(d => !d.held), groups = [...new Set(loose.map(d => d.group))].map(g => loose.filter(d => d.group === g));
     let k = LARGEST, rows;
     for (;; k *= 0.94) {
@@ -277,7 +333,7 @@ export class Tray {
     }
     const out = new Map(), pitch = PITCH * k;
     const put = (d, x, z, s) => out.set(d, { p: new T.Vector3(x, SHAPES[d.body.sides].inner * s, z), q: readable(d.body.sides, d.body.number), s });
-    rows.forEach((row, r) => row.forEach((d, i) => put(d, (i - (row.length - 1) / 2) * pitch, (far - near - shelf) / 2 + (r - (rows.length - 1) / 2) * pitch, k)));
+    rows.forEach((row, r) => row.forEach((d, i) => put(d, (i - (row.length - 1) / 2) * pitch, -(near + shelf) / 2 + (r - (rows.length - 1) / 2) * pitch, k)));
     const held = this.dice.filter(d => d.held), per = Math.floor(w / SHELF_PITCH);
     held.forEach((d, i) => put(d, (i % per - (Math.min(per, held.length - Math.floor(i / per) * per) - 1) / 2) * SHELF_PITCH, l / 2 - near - (Math.floor(i / per) + 0.5) * SHELF_PITCH, SHELF_SCALE));
     return out;
@@ -285,12 +341,16 @@ export class Tray {
   place() { for (const [d, to] of this.places()) { d.mesh.position.copy(to.p); d.mesh.quaternion.copy(to.q); d.mesh.scale.setScalar(to.s); } }
 
   // Part of the tray that is free for throwing, for throw.js.
-  arena() { return { w: this.size.w, l: this.size.l - this.taken() }; }
-  taken() { const shelf = this.shelfDepth(); return shelf && shelf + this.covered().near; }
+  arena() { return { w: this.size.w, l: this.size.l - this.shelfDepth() }; }
 
-  setCover(top, bottom) {
-    if (top === this.cover.top && bottom === this.cover.bottom) return;
-    this.cover = { top, bottom };
+  setFrame(top, bottom) {
+    if (top === this.frame.top && bottom === this.frame.bottom) return;
+    this.frame = { top, bottom };
+    this.resize();
+  }
+  setPanel(px) {
+    if (px === this.panel) return;
+    this.panel = px;
     if (!this.moving && !this.rattling) this.lineUp(0.2);
   }
 
@@ -308,7 +368,7 @@ export class Tray {
   // Plays a recording for the loose dice, then lines everything up. A tap skips it.
   // onStart(seconds) comes when the dice leave the hand, onSkip() if a tap cuts it short.
   async play(recording, { onStart, onSkip } = {}) {
-    const loose = this.dice.filter(d => !d.held), n = loose.length, shift = -this.taken() / 2, { frames, count, step } = recording;
+    const loose = this.dice.filter(d => !d.held), n = loose.length, shift = -this.shelfDepth() / 2, { frames, count, step } = recording;
     const turns = loose.map((d, i) => {
       const all = turnsTo(SHAPES[d.body.sides], d.body.number, recording.faces[i]);
       return turnOf(all[Math.floor(Math.random() * all.length)]);

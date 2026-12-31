@@ -152,16 +152,8 @@ function toggle(id, what) {
 
 // --- controls ------------------------------------------------------------------------------------
 
-function showResult() {
-  const box = $('result');
-  if (busy || stopRattle || !dice) {
-    box.className = '';
-    box.replaceChildren(el('p', { className: 'soft', textContent: busy || stopRattle ? t('rolling') : format(groups) ? t('ready', { text: format(groups) }) : t('start') }));
-    return;
-  }
-  const result = evaluate(groups, dice);
-  box.className = result.length > 1 ? 'many' : 'one';
-  box.replaceChildren(...result.map((g, i) => {
+function rows(result) {
+  return result.map((g, i) => {
     const numbers = el('div', { className: 'numbers' }, ...g.dice.map(d => {
       const state = d.held ? 'held' : d.out ? 'leftOut' : d.counts ? null : 'dropped';
       const b = el('button', { title: t('numberTitle'), className: d.held ? 'held' : d.counts ? '' : 'no', onclick: () => toggle(d.id, 'out') },
@@ -174,7 +166,34 @@ function showResult() {
     }));
     if (g.mod) numbers.append(el('span', { textContent: g.mod < 0 ? `− ${-g.mod}` : `+ ${g.mod}` }));
     return colour(el('div', { className: 'row' }, el('span', { className: 'mark', textContent: MARKS[i] }), numbers, el('span', { className: 'sum', textContent: String(g.sum).replace('-', '−') })), i);
-  }));
+  });
+}
+
+// Full screen: gives the result its final height before the throw, so the tray does not change its size when
+// the numbers appear. Measured with the highest numbers of the chosen dice, which need the most room.
+let reserved = '';
+function reserve() {
+  const box = $('result'), key = store.full ? `${format(groups)}|${innerWidth}|${innerHeight}` : '';
+  if (key === reserved) return;
+  reserved = key; box.style.minHeight = '';
+  if (!key) return;
+  const highest = evaluate(groups, draw(groups).map(d => ({ ...d, value: d.sides })));
+  box.className = highest.length > 1 ? 'many' : 'one';
+  box.replaceChildren(...rows(highest));
+  box.style.minHeight = `${box.offsetHeight}px`;
+}
+
+function showResult() {
+  reserve();
+  const box = $('result');
+  if (busy || stopRattle || !dice) {
+    box.className = '';
+    box.replaceChildren(el('p', { className: 'soft', textContent: busy || stopRattle ? t('rolling') : format(groups) ? t('ready', { text: format(groups) }) : t('start') }));
+    return;
+  }
+  const result = evaluate(groups, dice);
+  box.className = result.length > 1 ? 'many' : 'one';
+  box.replaceChildren(...rows(result));
 }
 
 function showControls() {
@@ -306,23 +325,26 @@ function panel(id, open) {
     $(other).classList.toggle('open', now);
     $(grip).setAttribute('aria-expanded', now);
   }
+  cover();
 }
 function closePanels() { panel('top', false); panel('bottom', false); }
 
-// Tells the tray which strips the closed bars hide. An open panel covers more, but only for a moment.
+// Tells the tray where the closed bars are, and how much more an open dice panel hides.
+let low = 0;                                 // px of the closed lower bar
 function cover() {
-  const box = $('result'), full = store.full;
+  const box = $('result'), open = $('bottom').classList.contains('open');
   box.classList.toggle('scrolls', box.scrollHeight > box.clientHeight + 1);
-  if (!tray || !full) return;
-  tray.setCover(box.offsetHeight + $('topGrip').offsetHeight + parseFloat(getComputedStyle($('top')).paddingTop),
-    $('bar').offsetHeight + parseFloat(getComputedStyle($('bottom')).paddingBottom));
+  if (!tray || !store.full) return;
+  if (!open) low = $('bottom').offsetHeight;
+  tray.setFrame(box.offsetHeight + $('topGrip').offsetHeight + parseFloat(getComputedStyle($('top')).paddingTop), low);
+  tray.setPanel(open ? $('bottom').offsetHeight - low : 0);
 }
 
 function setFull(on, byTap) {
   store.full = on; keep(); closePanels();
   $('app').classList.toggle('full', on);
   $('full').setAttribute('aria-pressed', on);
-  if (tray) { tray.full = on; if (!on) tray.setCover(0, 0); tray.resize(); }
+  if (tray) { tray.full = on; tray.panel = 0; if (!on) tray.setFrame(0, 0); tray.resize(); }
   if (byTap && !mustAsk()) {
     if (on) document.documentElement.requestFullscreen?.().catch(() => {});
     else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
@@ -348,6 +370,7 @@ function flick(e, done) {
 
 $('roll').onclick = $('rollBar').onclick = tapRoll;
 $('full').onclick = () => setFull(!store.full, true);
+addEventListener('resize', () => { if (store.full) show(); });
 addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && store.full) setFull(false); });
 for (const [id, grip] of PANELS) $(grip).onclick = () => panel(id, !$(id).classList.contains('open'));
 for (const id of ['topGrip', 'result']) flick($(id), down => panel('top', down));

@@ -5,7 +5,7 @@
 #              so app.js and tray.js need no test hook.
 #              Shaking is played with made-up motion events; a real sensor cannot be tested here.
 #              The offline check runs on a copy with versions filled in, as the deployment does.
-# Constraints: pip install playwright; uses installed Chrome (CHROME=/path) with software WebGL, so it is slow.
+# Constraints: pip install playwright pillow; uses installed Chrome (CHROME=/path) with software WebGL, so it is slow.
 # Limitations: No Safari.
 # Tests:       python3 tools/test_page.py [screenshot folder]
 # === END CONTEXT ===
@@ -144,31 +144,45 @@ with sync_playwright() as p:
     # --- full screen -------------------------------------------------------------------------------
     def drag(g, x0, y0, x1, y1):
         g.mouse.move(x0, y0); g.mouse.down(); g.mouse.move((x0 + x1) / 2, (y0 + y1) / 2); g.mouse.move(x1, y1); g.mouse.up(); g.wait_for_timeout(150)
+    def pixel(g, x, y):                      # what the browser shows, not what the canvas holds
+        from PIL import Image; import io
+        return Image.open(io.BytesIO(g.screenshot(scale="css"))).convert("RGB").getpixel((int(x), int(y)))
     opened = lambda g: g.evaluate("[...document.querySelectorAll('.open')].map(e => e.id).join()")
     middle = lambda g, s: (lambda b: (b["x"] + b["width"] / 2, b["y"] + b["height"] / 2))(g.locator(s).first.bounding_box())
     g = page(393, 760, "#5d6;2d8", script=ASK % "granted"); small = g.locator("#view").bounding_box(); g.click("#full"); g.wait_for_timeout(500); large = g.locator("#view").bounding_box()
     ok("the tray fills the page", large["width"] == 393 and large["height"] == 760 and small["height"] < 400)
     g.click("#rollBar"); done(g); g.wait_for_timeout(700); shot(g, "10-full")
+    RIM = """() => { const v = document.querySelector('#view').getBoundingClientRect(), top = document.querySelector('#top').getBoundingClientRect().bottom, low = document.querySelector('#bottom').getBoundingClientRect().top;
+      const x = tray.size.w / 2 + 1.1, z = tray.size.l / 2 + 1.1, p = [[-x, -z], [x, -z], [-x, z], [x, z]].map(([a, b]) => { const q = tray.camera.position.clone().set(a, 2.2, b).project(tray.camera); return [(q.x + 1) / 2 * v.width, (1 - q.y) / 2 * v.height]; });
+      return p.every(([a, b]) => a >= -1 && a <= v.width + 1 && b >= top - 1 && b <= low + 1); }"""
     clear = """() => { const top = document.querySelector('#top').getBoundingClientRect().bottom, low = document.querySelector('#bottom').getBoundingClientRect().top;
       return tray.dice.every(d => { const p = tray.screenPosition(d.id); return p.y > top + 8 && p.y < low - 8; }); }"""
     ok("resting dice are clear of the bars", g.evaluate(clear))
-    x, y = middle(g, "#bottomGrip"); drag(g, x, y, x, y - 90); ok("flick up opens the dice", opened(g) == "bottom"); shot(g, "11-dice")
+    ok("the whole rim lies between the bars", g.evaluate(RIM), g.evaluate(RIM.replace("return p.every", "return JSON.stringify([top, low, p]) || p.every")))
+    pill = lambda: g.evaluate("(b => b.left + b.width / 2)(document.querySelector('#bottomGrip i').getBoundingClientRect())")
+    ok("the lower handle is in the middle", abs(pill() - 196.5) < 1, pill())
+    x, y = middle(g, "#bottomGrip"); drag(g, x, y, x, y - 90); ok("flick up opens the dice", opened(g) == "bottom"); ok("and stays there", abs(pill() - 196.5) < 1, pill()); g.wait_for_timeout(500); ok("resting dice move above the open panel", g.evaluate(clear))
+    r, gr, b = pixel(g, 330, g.evaluate("(document.querySelector('#top').getBoundingClientRect().bottom + 70)")); ok("the tray is really on the screen", abs(r - 32) + abs(gr - 18) + abs(b - 10) > 20, (r, gr, b)); shot(g, "11-dice")
     x, y = middle(g, "#bottomGrip"); drag(g, x, y, x, y + 60); ok("flick down closes them", opened(g) == "")
     x, y = middle(g, "#topGrip"); drag(g, x, y, x, y + 80); ok("flick down opens the menu", opened(g) == "top"); shot(g, "12-menu")
     x, y = middle(g, "#topGrip"); drag(g, x, y, x, y - 60); ok("flick up closes it", opened(g) == "")
     before = numbers(g); x, y = middle(g, "#result .numbers button"); drag(g, x, y, x, y + 80)
     ok("a flick on a number opens the menu and leaves the number", opened(g) == "top" and numbers(g) == before)
-    g.click("#bottomGrip"); ok("one panel at a time, by tap", opened(g) == "bottom"); g.keyboard.press("Escape"); ok("Escape closes", opened(g) == "")
+    g.click("#bottomGrip"); ok("one panel at a time, by tap", opened(g) == "bottom"); g.keyboard.press("Escape"); ok("Escape closes", opened(g) == ""); g.wait_for_timeout(700)
     for i in range(2):
         at = g.evaluate("i => tray.screenPosition(tray.dice.filter(d => !d.held)[0].id)", i); g.mouse.click(at["x"], at["y"]); g.wait_for_timeout(900)
     ok("held dice lie above the bar", [n[2] for r in numbers(g) for n in r].count("held") == 2 and g.evaluate(clear)); shot(g, "13-full-held")
+    ok("held numbers are readable", g.evaluate("getComputedStyle(document.querySelector('#result .held')).backgroundColor") == "rgb(224, 165, 38)")
     g.click("#bottomGrip"); drag(g, 200, 250, 200, 120); ok("a swipe on the tray throws and closes the panel", opened(g) == "" and g.query_selector(".sum") is None); done(g); g.wait_for_timeout(700)
     ok("dice ended on their values in full screen", all(d["want"] == d["shown"] for r in g.evaluate("rests") for d in r))
+    size = g.evaluate("JSON.stringify(tray.size)"); g.click("#rollBar"); mid = g.evaluate("JSON.stringify(tray.size)"); done(g); g.wait_for_timeout(500)
+    ok("the tray keeps its size during a throw", size == mid == g.evaluate("JSON.stringify(tray.size)"))
     g.reload(); g.wait_for_timeout(400); ok("full screen is remembered", g.evaluate("document.querySelector('#app').classList.contains('full')"))
     g.click("#topGrip"); g.click("#full"); g.wait_for_timeout(300); ok("and can be left", g.locator("#view").bounding_box()["height"] < 400 and g.is_visible("#controls")); ok("no errors in full screen", not g.errors, g.errors)
     for w, h in ((320, 568), (852, 393), (1280, 800)):
         g = page(w, h, "#30d6", phone=w < 1000, script=ASK % "granted"); g.click("#full"); g.wait_for_timeout(300); g.click("#rollBar"); done(g); g.wait_for_timeout(900); shot(g, f"14-full-{w}")
-        ok(f"30 dice clear of the bars at {w} x {h}", fits(g) and g.evaluate(clear))
+        ok(f"30 dice clear of the bars at {w} x {h}", fits(g) and g.evaluate(clear)); ok("whole rim in sight", g.evaluate(RIM))
+        ok("sum in sight", g.evaluate("(s => s.getBoundingClientRect().bottom <= document.querySelector('#topGrip').getBoundingClientRect().top)(document.querySelector('.sum'))"))
         g.click("#bottomGrip"); ok("dice panel fits", g.evaluate("document.querySelector('#bottom').getBoundingClientRect().top >= 0 && (r => r.bottom <= innerHeight)(document.querySelector('#roll').getBoundingClientRect())")); shot(g, f"15-dice-{w}")
 
     # --- sound ---------------------------------------------------------------------------------------
