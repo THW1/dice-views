@@ -26,16 +26,17 @@ tools/test_page.py   whole page in Chrome, run by hand
 ## Flow
 1. Buttons, text field, saved throw or link change `groups` in app.js, always by way of the written throw.
 2. Roll, swipe (tray.js) or shake (shake.js) call app.js::roll.
-3. core.js::draw draws the values. throw.js::simulate computes the motion without knowing them.
-4. tray.js::play turns the numbering of each die so that its value ends on top, and plays the recording;
-   sound.js::throw plans its hits at the same moment.
+3. core.js::draw draws all values, also those of dice set off by exploding ones.
+4. app.js::playWaves, once per wave of exploding dice (normally one): throw.js::simulate computes the motion without
+   knowing the values; tray.js::play turns the numbering of each die so that its value ends on top, and plays the
+   recording; sound.js::throw plans its hits at the same moment.
 5. core.js::evaluate sorts and sums; app.js shows the result once the dice have lined up.
 
 ## Relationships
 Only links that the imports do not show:
-- site/app.js::roll → site/throw.js::simulate → site/tray.js::play: dice are matched by order alone
+- site/app.js::playWaves → site/throw.js::simulate → site/tray.js::play: dice are matched by order alone
 - site/throw.js::simulate → site/sound.js::throw: `hits` with the kinds felt, wood, die
-- site/core.js::draw → site/app.js::toggle, site/tray.js::set: ids of the dice
+- site/core.js::draw → site/app.js::toggle, site/app.js::playWaves, site/tray.js::set: id, chain and wave of the dice
 - site/app.js::cover → site/tray.js::setFrame, site/tray.js::setPanel: heights in px of the bars in site/index.html
 - site/app.js::useSkin → site/tray.js::setSkin, site/sound.js::setSkin, site/index.html: one skin for picture, sound and page (custom properties)
 - site/skins.js::SKINS → site/lang/en.js, site/lang/de.js: names of the skins, keys skin_<id>

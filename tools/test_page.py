@@ -26,20 +26,22 @@ def serve(folder):
 
 # CTX: Wraps methods of the tray; a wrapper that forgets an argument breaks what it should only watch
 #      (it once swallowed the callbacks that start the sound).
-# Depends: site/tray.js::play, site/tray.js::lineUp, site/tray.js::rattle
+# Depends: site/tray.js::play, site/tray.js::rattle
 SPY = """async () => {
   const { Tray } = await import('./tray.js'), { SHAPES, topFace } = await import('./shapes.js');
   window.rests = [];
   const set = Tray.prototype.set; Tray.prototype.set = function (d) { window.tray = this; return set.call(this, d); };
-  const line = Tray.prototype.lineUp, play = Tray.prototype.play, rattle = Tray.prototype.rattle;
-  Tray.prototype.play = async function (r, o) { window.tray = this; this.playing = true; window.recording = r; await play.call(this, r, o); this.playing = false; };
+  const play = Tray.prototype.play, rattle = Tray.prototype.rattle;
   Tray.prototype.rattle = function () { window.rattled = (window.rattled ?? 0) + 1; return rattle.call(this); };
-  Tray.prototype.lineUp = function (s) {
-    if (this.playing) window.rests.push(this.dice.filter(d => !d.held).map(d => {
+  Tray.prototype.play = async function (r, o) {
+    window.tray = this; this.playing = true; window.recording = r;
+    const skipped = await play.call(this, r, o);
+    this.playing = false;
+    window.rests.push(this.dice.filter(d => !d.held).map(d => {
       const s = SHAPES[d.body.sides], q = d.mesh.quaternion, top = topFace(s, [q.x, q.y, q.z, q.w]);
       return { want: d.body.number, shown: s.faces[top.face].number, tilt: top.tilt };
     }));
-    return line.call(this, s);
+    return skipped;
   };
 }"""
 checks = 0
@@ -126,7 +128,7 @@ with sync_playwright() as p:
     ok("one tap throws a saved one", numbers(g)[0][0][0] == "d20" and g.input_value("#text") == "1d20+7")
     g.click("#openLast"); ok("last throws", 5 < g.locator("#lastList li").count() <= 20 and "1d20+7" in g.locator("#lastList li").first.inner_text()); g.click("#lastDialog [data-close]")
     g.reload(); ok("remembered after reload", g.input_value("#text") == "1d20+7" and g.locator("#quick button").count() == 1)
-    g.click("#openHelp"); ok("manual", g.locator("#manual h3").count() == 12); g.select_option("#lang", "de"); shot(g, "8-help")
+    g.click("#openHelp"); ok("manual", g.locator("#manual h3").count() == 13); g.select_option("#lang", "de"); shot(g, "8-help")
     ok("German", "Schütteln" in g.inner_text("#manual")); g.click("#helpDialog [data-close]"); ok("German button", g.inner_text("#roll") == "Würfeln")
     ok("no errors on the page", not g.errors, g.errors)
 
@@ -232,6 +234,23 @@ with sync_playwright() as p:
     g = page(reduced_motion="reduce"); g.click("#roll"); g.wait_for_selector(".sum", timeout=3000); ok("reduced motion: result without tumbling", g.evaluate("rests.length") == 0)
     g = page(start=False, script="HTMLCanvasElement.prototype.getContext = () => null;"); ok("missing 3D is explained", "3D" in g.inner_text("#note")); g.click("#roll"); g.wait_for_selector(".sum", timeout=3000); ok("works without 3D", len(numbers(g)[0]) == 2)
     c = browser.new_context(); g = c.new_page(); g.route("**/rapier.js", lambda r: r.abort()); g.goto(url); g.click("#roll"); done(g); ok("works without physics", "physics" in g.inner_text("#note"))
+
+    # --- exploding dice --------------------------------------------------------------------------------
+    until = lambda g, what: g.evaluate(f"(async () => {{ while (!({what})) await new Promise(r => setTimeout(r, 20)); }})()")     # wait_for_function needs eval, which the page forbids
+    DRAWS = "(() => { const list = %s; crypto.getRandomValues = a => { a[0] = list.length ? list.shift() - 1 : 0; return a; }; })()"
+    g = page(link="#3d6"); g.click("#explode"); ok("the star makes the group explode", g.input_value("#text") == "3d6!" and g.get_attribute("#explode", "aria-pressed") == "true", g.input_value("#text"))
+    g.click("#dice [data-sides='8']"); ok("a die added later explodes too", g.input_value("#text") == "3d6!+1d8!", g.input_value("#text")); g.click("#explode"); ok("and off again", g.input_value("#text") == "3d6+1d8")
+    g = page(link="#3d6!+2"); g.evaluate(DRAWS % "[6, 6, 2, 3, 6, 4]"); g.click("#roll"); until(g, "rests.length === 1"); g.wait_for_timeout(250); shot(g, "21-wave"); ok("tells how many follow", g.inner_text("#result") == "2 more…", g.inner_text("#result")); done(g); g.wait_for_timeout(500); shot(g, "22-exploded")
+    ok("three throws, one per wave", [len(r) for r in g.evaluate("rests")] == [3, 2, 1], g.evaluate("rests")); ok("every wave shows its values", all(d["want"] == d["shown"] for r in g.evaluate("rests") for d in r))
+    ok("chains stand together and count", sums(g) == [29] and [n[1] for n in numbers(g)[0]] == [6, 6, 2, 6, 4, 3], numbers(g)); ok("all in the tray at rest", g.evaluate("tray.dice.length === 6 && new Set(tray.dice.map(d => d.mesh.scale.x)).size === 1"))
+    g.click("#result .numbers button"); ok("a chain is left out as one", sums(g) == [15], sums(g)); g.click("#result .numbers button")
+    g.wait_for_timeout(500); p1 = g.evaluate("tray.screenPosition('0.0.0.1')"); g.mouse.click(p1["x"], p1["y"]); g.wait_for_timeout(400); ok("and held as one", g.locator("#result .held").count() == 3)
+    g.evaluate("rests.length = 0"); g.evaluate(DRAWS % "[1, 2]"); g.click("#roll"); until(g, "rests.length === 1"); done(g); ok("held chain stays, two dice fly", [n[1] for n in numbers(g)[0]] == [6, 6, 2, 2, 1] and len(g.evaluate("rests[0]")) == 2, numbers(g))
+    g = page(link="#3d6!"); g.evaluate(DRAWS % "[6, 6, 2, 3, 6, 4]"); g.click("#roll"); g.wait_for_timeout(500); g.click("#roll"); done(g); g.wait_for_timeout(300); ok("one tap skips all waves", len(g.evaluate("rests")) == 1 and g.evaluate("tray.dice.length") == 6); ok("no errors", not g.errors, g.errors)
+    g = page(link="#30d4!"); g.evaluate(DRAWS % "Array(500).fill(4)"); g.click("#roll"); g.wait_for_timeout(700); g.click("#roll"); done(g); g.wait_for_timeout(400); ok("a full tray ends it and says so", g.evaluate("tray.dice.length") == 60 and "full" in g.inner_text("#note")); shot(g, "23-sixty"); ok("fits", fits(g))
+    g = page(320, 640, "#30d4!"); roll(g); ok("many exploding dice end on their values", all(d["want"] == d["shown"] and d["tilt"] < 4 for r in g.evaluate("rests") for d in r)); ok("fits 320 px", fits(g)); shot(g, "24-explode-320")
+    g = page(393, 760, "#6d6!", script=ASK % "granted"); g.click("#full"); g.wait_for_timeout(300); g.evaluate(DRAWS % "[6, 5, 4, 3, 2, 1, 1]"); g.click("#rollBar"); done(g); g.wait_for_timeout(500); ok("full screen: whole rim in sight", g.evaluate(RIM)); shot(g, "25-explode-full")
+    g = page(reduced_motion="reduce", link="#2d6!"); g.evaluate(DRAWS % "[6, 1, 2]"); g.click("#roll"); g.wait_for_selector(".sum"); ok("reduced motion: exploded dice are there", sums(g) == [9] and g.evaluate("tray.dice.every(d => d.mesh.scale.x > 0.5)"))
 
     # --- found in the review of 2026-12-31 -----------------------------------------------------------
     where = lambda g: g.evaluate("tray.dice.map(d => ({ want: d.body.number, x: d.mesh.position.x, z: d.mesh.position.z, s: d.mesh.scale.x }))")

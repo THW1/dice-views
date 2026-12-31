@@ -6,6 +6,7 @@ A dice tray in the browser for tabletop role-playing and board games: pick dice,
 
 - d4, d6, d8, d10, d12, d20 and d100, up to 30 dice in one throw
 - Up to four colour groups, each with its own sum and modifier, for example attack and damage
+- Exploding dice (`3d6!`), switched on per group: the highest value throws one more die, which flies in a throw of its own
 - Keep the highest or lowest, hold dice and throw the rest again, leave single dice out of the sum
 - Throw with a button, a swipe across the tray, or by shaking the phone
 - Written throws such as `2d20kh1+1d4+5; 2d6`, also as a link: `https://thw1.github.io/dice-views/#2d20kh1+5`

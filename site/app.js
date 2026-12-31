@@ -17,7 +17,7 @@
 // Related:     core.js (rules), throw.js (physics), tray.js (picture), shake.js, sound.js, skins.js, texts.js
 // Tests:       tools/test_page.py
 // === END CONTEXT ===
-import { SIDES, MAX_GROUPS, Problem, parse, format, hasRoom, draw, evaluate } from './core.js';
+import { SIDES, MAX_GROUPS, Problem, parse, format, hasRoom, draw, display, evaluate } from './core.js';
 import { loadPhysics, simulate } from './throw.js';
 import { Tray } from './tray.js';
 import { allowMotion, mustAsk, listen } from './shake.js';
@@ -63,12 +63,13 @@ function keep() { try { localStorage.setItem(KEY, JSON.stringify({ v: 1, ...stor
 
 let groups = parse(store.text), selected = 0;
 let dice = null;                             // the last throw, null before it
-let busy = false, message = null, note = null, ms = null;
+let busy = false, bursting = 0, message = null, note = null, ms = null;
 let tray = null, physics = null, stopListening = null, stopRattle = null;
 const sound = new Sound(SKINS[store.skin].sound);
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 
 const name = sides => `d${sides}`;
+const explodes = g => g.terms.length > 0 && g.terms.every(x => x.explode);
 const termOf = (g, sides) => g.terms.find(x => x.sides === sides && x.sign > 0);
 
 function changed({ fromText = false } = {}) {
@@ -83,7 +84,7 @@ function use(text) { groups = parse(text); selected = 0; changed(); }
 // Before a throw the chosen dice lie in the tray, each showing its highest number.
 function preview() {
   if (!tray) return;
-  tray.set(evaluate(groups, draw(groups).map(d => ({ ...d, value: d.sides }))).flatMap(g => g.dice.map(d => ({ ...d, counts: true }))));
+  tray.set(evaluate(groups, display(groups)).flatMap(g => g.dice.map(d => ({ ...d, counts: true }))));
   tray.place(); tray.wake();
 }
 
@@ -114,10 +115,32 @@ function readText(quiet = false) {
 
 // --- one throw -----------------------------------------------------------------------------------
 
-const arranged = real => evaluate(groups, dice).flatMap(g => g.dice.map(d => (real ? d : { ...d, counts: true })));
+const arranged = (real, some = dice) => evaluate(groups, some).flatMap(g => g.dice.map(d => (real ? d : { ...d, counts: true })));
 
-// CTX: One throw. The order matters: draw, set the dice, then simulate for exactly these dice, then play.
-// Depends: site/tray.js::arena, site/throw.js::simulate, site/tray.js::play
+// CTX: Dice set off by others fly in throws of their own (waves), as at the table. All values are drawn before
+//      the first one; the dice of earlier waves wait on the shelf of the held dice, out of the way.
+// Depends: site/core.js::draw, site/tray.js::play
+// Invariant: a tap skips all waves at once; afterwards every die of the throw is in the tray.
+async function playWaves(dir, force) {
+  const waves = [...new Set(dice.filter(d => !d.held).map(d => d.wave))].sort((a, b) => a - b);
+  let quick;
+  ms = 0;
+  for (const wave of waves) {
+    const flying = d => d.wave === wave && !d.held;
+    bursting = wave ? dice.filter(flying).length : 0;
+    if (wave) showResult();
+    tray.set(arranged(false, dice.filter(d => d.held || d.wave <= wave)).map(d => ({ ...d, held: !flying(d) })));
+    const run = simulate(tray.dice.filter(d => !d.held).map(d => d.body.sides), tray.arena(), dir, force);
+    ms = Math.max(ms, run.ms);
+    const skipped = await tray.play(run, { onStart: seconds => sound.throw(run, seconds), onSkip: () => sound.stop() });
+    if (skipped) { quick = 0.15; break; }
+  }
+  tray.set(arranged(false));
+  await tray.lineUp(quick);
+}
+
+// CTX: One throw. The order matters: draw everything, then per wave set the dice, simulate exactly these, play.
+// Depends: site/app.js::playWaves, site/tray.js::arena, site/throw.js::simulate, site/tray.js::play
 // Invariant: `busy` holds until the dice have lined up; the drawn values are never handed to simulate().
 async function roll({ dir = [0, -1], force = 1 } = {}) {
   if (busy) { if (tray) tray.skip = true; return; }
@@ -133,19 +156,15 @@ async function roll({ dir = [0, -1], force = 1 } = {}) {
       note = 'loading'; show();
       const ready = await physics;
       note = ready ? null : 'noPhysics'; show();
-      tray.set(arranged(false));
-      if (ready) {
-        const run = simulate(tray.dice.filter(d => !d.held).map(d => d.body.sides), tray.arena(), dir, force);
-        ms = run.ms;
-        await tray.play(run, { onStart: seconds => sound.throw(run, seconds), onSkip: () => sound.stop() });
-      }
+      if (ready) await playWaves(dir, force);
     }
   } catch (e) { console.warn('The throw could not be shown:', e); note = 'noPhysics'; }     // the values are drawn already
-  busy = false;
+  busy = false; bursting = 0;
   const result = evaluate(groups, dice);
   store.last = [{ text: format(groups), sums: result.map(g => g.sum) }, ...store.last].slice(0, MAX_LAST);
   keep();
   if (tray) { tray.set(arranged(true)); if (still.matches || note) tray.place(); tray.wake(); }
+  if (dice.some(d => d.cut && !d.held)) note = 'burstLimit';
   if (!note && store.last.length < 3) {      // a hint for the first throws; goes away, as it may cover dice
     note = 'shelf';
     setTimeout(() => { if (note === 'shelf') { note = null; $('note').hidden = true; } }, 4000);
@@ -157,9 +176,8 @@ async function roll({ dir = [0, -1], force = 1 } = {}) {
 function toggle(id, what) {
   if (busy || !dice) return;
   const d = dice.find(x => x.id === id);
-  d[what] = !d[what];
-  if (what === 'out' && d.out) d.held = false;
-  if (what === 'held' && d.held) d.out = false;
+  const on = !d[what];                       // a die and those it set off stay together
+  for (const x of dice) if (x.chain === d.chain) { x.held = x.out = false; x[what] = on; }
   note = null; message = null;
   if (tray) { tray.set(arranged(true)); tray.lineUp(still.matches ? 0 : 0.25); }
   show();
@@ -171,7 +189,7 @@ function rows(result) {
   return result.map((g, i) => {
     const numbers = el('div', { className: 'numbers' }, ...g.dice.map(d => {
       const state = d.held ? 'held' : d.out ? 'leftOut' : d.counts ? null : 'dropped';
-      const b = el('button', { title: t('numberTitle'), className: d.held ? 'held' : d.counts ? '' : 'no', onclick: () => toggle(d.id, 'out') },
+      const b = el('button', { title: t('numberTitle'), className: `${d.held ? 'held' : d.counts ? '' : 'no'}${d.wave ? ' more' : ''}`, onclick: () => toggle(d.id, 'out') },
         `${d.sign < 0 ? '−' : ''}${d.value}`, el('small', { textContent: name(d.sides) }));
       b.dataset.id = d.id;
       b.setAttribute('aria-label', t('die', d) + (state ? `, ${t(state)}` : ''));
@@ -194,7 +212,8 @@ function reserve() {
   if (key === reserved) return;
   reserved = key; box.style.minHeight = '';
   if (!key) return;
-  const highest = evaluate(groups, draw(groups).map(d => ({ ...d, value: d.sides })));
+  const usual = groups.map(g => ({ ...g, terms: g.terms.map(t => ({ ...t, n: t.explode ? t.n + Math.ceil(t.n / (t.sides - 1)) + 1 : t.n })) }));     // with room for some explosions
+  const highest = evaluate(usual, display(usual));
   box.className = highest.length > 1 ? 'many' : 'one';
   box.replaceChildren(...rows(highest));
   box.style.minHeight = `${box.offsetHeight}px`;
@@ -205,7 +224,7 @@ function showResult() {
   const box = $('result');
   if (busy || stopRattle || !dice) {
     box.className = '';
-    box.replaceChildren(el('p', { className: 'soft', textContent: busy || stopRattle ? t('rolling') : format(groups) ? t('ready', { text: format(groups) }) : t('start') }));
+    box.replaceChildren(el('p', { className: 'soft', textContent: bursting ? t('bursting', { n: bursting }) : busy || stopRattle ? t('rolling') : format(groups) ? t('ready', { text: format(groups) }) : t('start') }));
     return;
   }
   const result = evaluate(groups, dice);
@@ -228,7 +247,7 @@ function showControls() {
   $('dice').replaceChildren(...SIDES.map(sides => {
     const term = termOf(g, sides), die = name(sides);
     const add = el('button', { className: 'add', disabled: busy || !hasRoom(groups, sides), onclick: () => {
-      if (term) term.n++; else g.terms.push({ n: 1, sides, sign: 1, keep: null });
+      if (term) term.n++; else g.terms.push({ n: 1, sides, sign: 1, explode: explodes(g), keep: null });
       changed();
     } }, ...(term ? [el('b', { textContent: `${term.n}×` })] : []), die);
     add.setAttribute('aria-label', t('add', { die })); add.dataset.sides = sides;
@@ -257,6 +276,8 @@ function showControls() {
   }));
   $('modValue').textContent = g.mod < 0 ? `−${-g.mod}` : `+${g.mod}`;
   $('modLess').disabled = $('modMore').disabled = busy || !g.terms.length;
+  $('explode').disabled = busy || !g.terms.length;
+  $('explode').setAttribute('aria-pressed', explodes(g));
   $('text').disabled = busy;
   $('roll').textContent = t(dice && !busy ? 'again' : 'roll');
   $('release').hidden = busy || !dice?.some(d => d.held);
@@ -460,6 +481,7 @@ $('text').oninput = () => readText(true);
 $('text').onchange = () => readText();
 $('text').onkeydown = e => { if (e.key === 'Enter') { e.currentTarget.blur(); tapRoll(); } };
 for (const [id, by] of [['modLess', -1], ['modMore', 1]]) $(id).onclick = () => { const g = groups[selected]; g.mod = Math.max(-999, Math.min(999, g.mod + by)); changed(); };
+$('explode').onclick = () => { const g = groups[selected], on = !explodes(g); for (const x of g.terms) x.explode = on; changed(); };
 $('release').onclick = () => { for (const d of dice) d.held = false; tray?.set(arranged(true)); tray?.lineUp(still.matches ? 0 : 0.25); show(); };
 $('shake').onclick = () => switchShake(!stopListening);
 for (const [button, dialog] of [['openSaved', 'savedDialog'], ['openLast', 'lastDialog'], ['openHelp', 'helpDialog'], ['openLook', 'lookDialog']]) $(button).onclick = () => { readText(); $(dialog).showModal(); $(dialog).querySelector('[aria-pressed=true]')?.focus(); };     // else the first button gets the frame of the focus and looks chosen

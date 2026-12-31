@@ -292,7 +292,11 @@ export class Tray {
       const key = `${die.id}/${i}/${body.sides}${body.style}${die.group}`, was = old.get(key);
       old.delete(key);
       const mesh = was?.mesh ?? makeMesh(body, die.group, this.skin);
-      if (!was) this.scene.add(mesh);
+      if (!was) {                            // a die set off by another springs from that one
+        const from = this.dice.find(d => d.id === die.chain)?.mesh;
+        if (from) { mesh.position.copy(from.position); mesh.scale.setScalar(0.01); }
+        this.scene.add(mesh);
+      }
       return { key, id: die.id, body, mesh, group: die.group, held: die.held, counts: die.counts };
     }));
     for (const { mesh } of old.values()) { this.scene.remove(mesh); mesh.material.dispose(); }
@@ -358,8 +362,9 @@ export class Tray {
   // CTX: Expects a recording made for the dice that are not held, in the order of this.dice, in arena().
   // Depends: site/throw.js::simulate
   // Invariant: the dice in the tray must not change between arena() and the end of play().
-  // Plays a recording for the loose dice, then lines everything up. A tap skips it.
+  // Plays a recording for the loose dice and leaves them where they came to rest. A tap skips it.
   // onStart(seconds) comes when the dice leave the hand, onSkip() if a tap cuts it short.
+  // Returns true if it was skipped.
   async play(recording, { onStart, onSkip } = {}) {
     const loose = this.dice.filter(d => !d.held), n = loose.length, shift = -this.shelfDepth() / 2, { frames, count, step } = recording;
     const turns = loose.map((d, i) => {
@@ -382,11 +387,11 @@ export class Tray {
     onStart?.(seconds);
     await this.animate(seconds, x => loose.forEach((d, i) => { const s = pose(x * (count - 1), i); d.mesh.position.copy(s.p); d.mesh.quaternion.copy(s.q); }));
     if (!this.skip) await this.animate(0.25, () => {});
-    const quick = this.skip;
-    if (quick) onSkip?.();
+    const skipped = this.skip;
+    if (skipped) onSkip?.();
     this.skip = false;                       // a tap skips the throw, not later movements
-    await this.lineUp(quick ? 0.15 : LINE_UP);
     this.moving--; this.settle();
+    return skipped;
   }
 
   // Shaking the phone: loose dice rattle above the tray until stop() is called.

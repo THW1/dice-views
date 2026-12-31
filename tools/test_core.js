@@ -5,7 +5,7 @@
 // === END CONTEXT ===
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parse, format, below, draw, evaluate, hasRoom, SIDES } from '../site/core.js';
+import { parse, format, below, draw, display, evaluate, hasRoom, SIDES, MAX_THROWN } from '../site/core.js';
 
 const problem = key => e => e.key === key;
 const dice = (text, values, change = {}) => {
@@ -16,7 +16,7 @@ const dice = (text, values, change = {}) => {
 
 test('written throws are read and written back', () => {
   for (const [text, out] of [['d20+d4+5', '1d20+1d4+5'], ['2D20KH + 5 ; 2w6 - 1', '2d20kh1+5; 2d6-1'], ['d%', '1d100'],
-    ['1d20-1d4', '1d20-1d4'], ['4d6kl3+2+3', '4d6kl3+5'], ['5+1d6', '1d6+5'], ['30d6', '30d6'], ['2d20k1', '2d20kh1']]) {
+    ['1d20-1d4', '1d20-1d4'], ['4d6kl3+2+3', '4d6kl3+5'], ['5+1d6', '1d6+5'], ['30d6', '30d6'], ['2d20k1', '2d20kh1'], ['D6!', '1d6!'], ['4d6!kl2+1d%!', '4d6!kl2+1d100!']]) {
     assert.equal(format(parse(text)), out);
     assert.equal(format(parse(out)), out);
   }
@@ -24,7 +24,7 @@ test('written throws are read and written back', () => {
 test('nonsense is refused', () => {
   for (const text of ['d7', '1d3']) assert.throws(() => parse(text), problem('noSuchDie'), text);
   for (const text of ['', ';', '5', '1d6;3']) assert.throws(() => parse(text), problem('noDice'), text);
-  for (const text of ['abc', '1d6++2', '1d6+', '2d6kh3', '2d6kh0', '0d6', '1d6*2', '<b>', '1d6!', '+-1d6']) assert.throws(() => parse(text), problem('notUnderstood'), text);
+  for (const text of ['abc', '1d6++2', '1d6+', '2d6kh3', '2d6kh0', '0d6', '1d6*2', '<b>', '1d6!!', '1d6kh1!', '+-1d6']) assert.throws(() => parse(text), problem('notUnderstood'), text);
   for (const text of ['31d6', '16d100', '20d6;11d4']) assert.throws(() => parse(text), problem('tooManyDice'), text);
   assert.throws(() => parse('d4;d4;d4;d4;d4'), problem('tooManyGroups'));
 });
@@ -69,3 +69,32 @@ test('held dice stay, the rest is drawn again', () => {
   const held = first.slice(1, 3).map(d => ({ ...d, held: true }));
   assert.deepEqual(draw(groups, held, () => 0).map(d => d.value), [1, 6, 6, 1, 1]);
 });
+
+// Exploding dice; the source gives values minus one.
+const from = (...values) => () => values.shift() - 1;
+test('the highest value throws one more die, again and again', () => {
+  const groups = parse('2d6!+1'), all = draw(groups, [], from(6, 6, 2, 5));
+  assert.deepEqual(all.map(d => [d.id, d.chain, d.wave, d.value]), [['0.0.0', '0.0.0', 0, 6], ['0.0.0.1', '0.0.0', 1, 6], ['0.0.0.2', '0.0.0', 2, 2], ['0.0.1', '0.0.1', 0, 5]]);
+  assert.equal(evaluate(groups, all)[0].sum, 20);
+  assert.equal(draw(parse('2d6'), [], from(6, 6)).length, 2);
+});
+test('a chain is kept and sorted by its total', () => {
+  const groups = parse('3d6!kh1'), all = draw(groups, [], from(5, 6, 1, 6, 3)), [r] = evaluate(groups, all);
+  assert.deepEqual(r.dice.map(d => [d.value, d.counts]), [[6, true], [3, true], [6, false], [1, false], [5, false]]);
+  assert.equal(r.sum, 9);
+});
+test('a held chain stays whole and sets off nothing new', () => {
+  const groups = parse('2d6!'), first = draw(groups, [], from(6, 2, 3)), held = first.filter(d => d.chain === '0.0.0').map(d => ({ ...d, held: true }));
+  assert.deepEqual(draw(groups, held, from(4)).map(d => d.value), [6, 2, 4]);
+});
+test('explosions end when the tray is full', () => {
+  const all = draw(parse('20d6!'), [], () => 5), hundred = draw(parse('15d100!'), [], () => 99);
+  assert.equal(all.length, MAX_THROWN); assert.ok(all.some(d => d.cut));
+  assert.equal(hundred.length, MAX_THROWN / 2);
+});
+test('exploding d6 give 4.2 on average', () => {
+  let sum = 0; const N = 4000, groups = parse('10d6!');
+  for (let i = 0; i < N; i++) sum += evaluate(groups, draw(groups))[0].sum;
+  assert.ok(Math.abs(sum / N / 10 - 4.2) < 0.11, sum / N / 10);       // 6 standard deviations
+});
+test('before a throw nothing explodes', () => assert.deepEqual(display(parse('2d6!+1d4')).map(d => d.value), [6, 6, 4]));
