@@ -6,6 +6,7 @@
 //              1. a leaning die and what it leans on lose their grip and slip apart along the floor;
 //              2. if a die still leans, another throw is computed and the better one shown;
 //              3. only with many dice (16 or more) a die may still need a knock from below (a visible hop).
+//              That rest is accepted (Thomas, 2026-12-31): 4 % of throws with 20 dice, 31 % with 30.
 //              Until 2026-12-31 every leaning die was knocked; Thomas saw dice hop in the corner. Smoother
 //              walls were tried as well and made it worse with many dice.
 //              Hits for the sound are read from sudden changes of speed. Rapier's contact events would name
