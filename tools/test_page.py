@@ -129,11 +129,12 @@ with sync_playwright() as p:
     ok("no errors on the page", not g.errors, g.errors)
 
     # --- shaking ---------------------------------------------------------------------------------
+    CALM = "setInterval(() => dispatchEvent(new DeviceMotionEvent('devicemotion', { acceleration: { x: 0, y: 0, z: 0 }, accelerationIncludingGravity: { x: 0, y: 9.8, z: 0 } })), 100)"
     SHAKE = """async () => { const t0 = performance.now();
       while (performance.now() - t0 < 1400) { const t = (performance.now() - t0) / 1000, x = t < 1 ? 25 * Math.sin(25 * t) : 0;
         dispatchEvent(new DeviceMotionEvent('devicemotion', { acceleration: { x, y: 0, z: 0 }, accelerationIncludingGravity: { x, y: 9.8, z: 0 } }));
         await new Promise(r => setTimeout(r, 16)); } }"""
-    g = page(); roll(g); g.click("#shake"); g.wait_for_selector("#shake[aria-pressed=true]", timeout=3000); ok("shake is on", True)
+    g = page(); roll(g); g.evaluate(CALM); g.click("#shake"); g.wait_for_selector("#shake[aria-pressed=true]", timeout=3000); ok("shake is on", True)
     g.evaluate("""() => { window.during = []; const o = new MutationObserver(() => window.during.push(!!document.querySelector('.sum'))); o.observe(document.querySelector('#result'), { childList: true }); }""")
     g.evaluate(SHAKE); ok("the old sum is gone while rattling", g.evaluate("during.length > 0 && !during[0]")); done(g); ok("shaking rattles and throws", g.evaluate("rattled") == 1 and len(numbers(g)[0]) == 2)
     g = page(); g.evaluate("window.starts = 0; const add = window.addEventListener; window.addEventListener = function (t, ...a) { if (t === 'devicemotion') starts++; return add.call(this, t, ...a); }; document.querySelector('#shake').click(); document.querySelector('#shake').click();"); g.wait_for_timeout(200)
@@ -141,7 +142,7 @@ with sync_playwright() as p:
     g = page(); g.click("#shake"); g.wait_for_timeout(1900); ok("no sensor is noticed", "sensor" in g.inner_text("#note") and g.get_attribute("#shake", "aria-pressed") == "false")
     ASK = "window.asked = 0; DeviceMotionEvent.requestPermission = async () => { window.asked++; return '%s'; };"
     g = page(script=ASK % "denied"); g.click("#shake"); g.wait_for_timeout(200); ok("refused access is explained", "refused" in g.inner_text("#note"))
-    g = page(script=ASK % "granted"); g.click("#shake"); g.wait_for_selector("#shake[aria-pressed=true]", timeout=3000); g.evaluate(SHAKE); done(g); g.reload(); g.wait_for_timeout(300)
+    g = page(script=ASK % "granted"); g.evaluate(CALM); g.click("#shake"); g.wait_for_selector("#shake[aria-pressed=true]", timeout=3000); g.evaluate(SHAKE); done(g); g.reload(); g.wait_for_timeout(300)
     ok("iOS: not asked without a tap", g.evaluate("asked") == 0); g.click("#roll"); ok("iOS: asked again at the first roll", g.evaluate("asked") == 1)
 
     # --- full screen -------------------------------------------------------------------------------
@@ -186,6 +187,9 @@ with sync_playwright() as p:
         g = page(w, h, "#30d6", phone=w < 1000, script=ASK % "granted"); g.click("#full"); g.wait_for_timeout(300); g.click("#rollBar"); done(g); g.wait_for_timeout(900); shot(g, f"14-full-{w}")
         ok(f"30 dice clear of the bars at {w} x {h}", fits(g) and g.evaluate(clear)); ok("whole rim in sight", g.evaluate(RIM))
         ok("sum in sight", g.evaluate("(s => s.getBoundingClientRect().bottom <= document.querySelector('#topGrip').getBoundingClientRect().top)(document.querySelector('.sum'))"))
+        g.reload(); g.wait_for_timeout(700); bar = g.evaluate("document.querySelector('#top').offsetHeight"); shot(g, f"16-reopened-{w}")
+        ok("reopened in full screen: upper bar as low as before", bar <= 0.3 * h + 40, bar); g.evaluate(SPY); g.click("#rollBar"); done(g); g.wait_for_timeout(700)
+        ok("and the whole rim in sight", g.evaluate(RIM))
         g.click("#bottomGrip"); ok("dice panel fits", g.evaluate("document.querySelector('#bottom').getBoundingClientRect().top >= 0 && (r => r.bottom <= innerHeight)(document.querySelector('#roll').getBoundingClientRect())")); shot(g, f"15-dice-{w}")
 
     # --- sound ---------------------------------------------------------------------------------------
@@ -198,7 +202,7 @@ with sync_playwright() as p:
     ok("one sound per hit, within the throw", g.evaluate("heard.length === recording.hits.length && Math.max(...heard) <= Math.min(3.6, recording.count / 120 / 0.55) + 0.05"), g.evaluate("[heard.length, recording.hits.length]"))
     g.evaluate("cut = heard.length = 0; recording.hits = []"); g.click("#roll"); g.evaluate("(async () => { while (!(tray.playing && heard.length > 0 && recording.hits.length > 0)) await new Promise(r => setTimeout(r, 20)); })()"); x, y = middle(g, "#view"); g.mouse.click(x, y); done(g)
     ok("skipping cuts the sound", g.evaluate("cut") > 0)
-    g.evaluate("heard.length = 0"); g.click("#shake"); g.wait_for_selector("#shake[aria-pressed=true]"); g.evaluate(SHAKE); done(g); ok("rattling sounds", g.evaluate("heard.length > recording.hits.length + 5"), g.evaluate("heard.length"))
+    g.evaluate("heard.length = 0"); g.evaluate(CALM); g.click("#shake"); g.wait_for_selector("#shake[aria-pressed=true]"); g.evaluate(SHAKE); done(g); ok("rattling sounds", g.evaluate("heard.length > recording.hits.length + 5"), g.evaluate("heard.length"))
     g.reload(); ok("sound is remembered", g.get_attribute("#sound", "aria-pressed") == "true"); roll(g); ok("and sounds after the first tap", g.evaluate("heard.length") > 0); ok("no errors with sound", not g.errors, g.errors)
 
     # --- links, sizes, missing parts ---------------------------------------------------------------

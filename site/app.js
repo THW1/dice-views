@@ -177,9 +177,11 @@ function rows(result) {
 
 // Full screen: gives the result its final height before the throw, so the tray does not change its size when
 // the numbers appear. Measured with the highest numbers of the chosen dice, which need the most room.
+// Invariant: measured only once the page has the class "full". store.full is set earlier, and in the normal
+// wide layout this box is very tall (an iPad then showed little more than the upper bar).
 let reserved = '';
 function reserve() {
-  const box = $('result'), key = store.full ? `${format(groups)}|${innerWidth}|${innerHeight}` : '';
+  const box = $('result'), key = $('app').classList.contains('full') ? `${format(groups)}|${innerWidth}|${innerHeight}` : '';
   if (key === reserved) return;
   reserved = key; box.style.minHeight = '';
   if (!key) return;
