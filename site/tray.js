@@ -3,30 +3,21 @@
 // Decisions:   The numbering is turned once per throw, before the first picture (turnsTo in shapes.js), so
 //              the die then moves exactly as simulated and shows the drawn value at the end.
 //              Recordings are played slower than real: at true scale two dice rest after half a second.
-//              All colours and materials sit in SKIN; further skins (sci-fi and the like) are planned and
-//              should only need another object of this kind.
+//              All colours, surfaces, ornaments and lights come from the skin (skins.js); sizes and shapes do not.
+//              Glow is a second picture (emissive map) with the same layout; the point of the picture that
+//              all edges share is painted there too, so a skin can light up the edges.
 //              Drawn only while something moves (wake), to spare the battery.
 // Constraints: Lengths in cm as in throw.js. three.js is reduced to the parts listed in tools/vendor.sh.
-// Invariants:  Ink and body of a group must differ clearly in lightness; the numbers are the result.
-//              In full screen the whole tray with its rim lies between the two bars (`frame`), so no die
+// Invariants:  In full screen the whole tray with its rim lies between the two bars (`frame`), so no die
 //              ever rolls out of sight. The bars let the table with its ornaments shine through.
 //              An open dice panel (`panel`) hides the near part for a while; resting dice move out of its way.
 //              Held dice lie on a shelf outside the part of the tray that is simulated.
-// Related:     throw.js (recording: 7 numbers per die and step), shapes.js (geometry).
+// Related:     throw.js (recording: 7 numbers per die and step), shapes.js (geometry), skins.js (looks).
 // Tests:       tools/test_page.py (browser)
 // === END CONTEXT ===
 import * as T from './vendor/three.js';
-import { SHAPES, sub, scale, cross, dot, unit, apply, turnsTo, bodiesOf, label } from './shapes.js';
+import { SHAPES, sub, scale, cross, dot, unit, turnsTo, bodiesOf, label } from './shapes.js';
 
-export const SKIN = {
-  groups: [                                  // same order as the group colours in index.html
-    { body: '#e0a526', ink: '#2a1700' },     // gold
-    { body: '#a3161f', ink: '#fff1da' },     // red
-    { body: '#efe6d2', ink: '#20160c' },     // bone
-    { body: '#1d4a94', ink: '#eef4ff' },     // blue
-  ],
-  felt: '#1c4a38', wood: '#5d3518', table: '#6b4a33', inlay: '#d9a441', roughness: 0.42, metalness: 0,
-};
 const SPEED = 0.55;                          // of real time; to be set by eye
 const LONGEST = 3.6;                         // s; longer recordings are played faster
 const PICK_UP = 0.2, LINE_UP = 0.45;         // s
@@ -35,11 +26,10 @@ const PITCH = 2.9, SHELF_PITCH = 2.1, SHELF_SCALE = 0.7;
 const AREA = 420;                            // cm2 of the tray; the size the physics was tested with
 const RIM = { wide: 1.1, high: 2.2 };
 const BEVEL = 0.9;                           // flat part of a face
+const EDGE = [0.002, 0.002];                 // place in the picture of the numbers that all edges use
 const ease = x => 1 - (1 - x) ** 3;
 
 // --- dice ----------------------------------------------------------------------------------------
-
-const vec = a => new T.Vector3(...a);
 
 // Flat faces, each a bit smaller than the ideal one, joined by strips and corners. Every point keeps the
 // normal of its own face, so the strips between two faces shade like a rounded edge.
@@ -49,7 +39,7 @@ function geometry(sides) {
   const add = (p, f, t) => { position.push(...p); normal.push(...f.n); uv.push(...t); };
   const triangle = (a, b, c) => {            // [point, face]; turned so that it faces outwards
     const n = cross(sub(b[0], a[0]), sub(c[0], a[0]));
-    for (const [p, f] of dot(n, a[0]) < 0 ? [a, c, b] : [a, b, c]) add(p, f, [0.002, 0.002]);
+    for (const [p, f] of dot(n, a[0]) < 0 ? [a, c, b] : [a, b, c]) add(p, f, EDGE);
   };
   faces.forEach((f, i) => {
     const right = cross(f.up, f.n), reach = Math.max(...f.corners.map(q => Math.hypot(...sub(corners[q], f.c))));
@@ -75,16 +65,18 @@ function geometry(sides) {
   return g;
 }
 
-// One picture with all numbers of a die, one cell per face.
-function numbersPicture(sides, style, { body, ink }) {
+// One picture with all numbers of a die, one cell per face. `glow`: only what shines, on black.
+function numbersPicture(sides, style, { body, ink }, { font, texture }, glow) {
   const { faces, corners } = SHAPES[sides], cells = Math.ceil(Math.sqrt(sides)), size = cells > 3 ? 200 : 300;
   const canvas = Object.assign(document.createElement('canvas'), { width: cells * size, height: cells * size });
   const g = canvas.getContext('2d');
-  g.fillStyle = body; g.fillRect(0, 0, canvas.width, canvas.height);
+  g.fillStyle = glow ? '#000' : body; g.fillRect(0, 0, canvas.width, canvas.height);
+  if (!glow) texture?.(g, canvas.width, canvas.height);
   g.fillStyle = ink; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+  if (glow) g.fillRect(0, canvas.height - 6, 6, 6);          // EDGE
   const write = (text, x, y, h, angle = 0) => {
     g.save(); g.translate(x, y); g.rotate(angle);
-    g.font = `700 ${h}px Georgia, "Times New Roman", serif`;
+    g.font = `700 ${h}px ${font}`;
     const m = g.measureText(text), up = m.actualBoundingBoxAscent, down = m.actualBoundingBoxDescent;
     g.fillText(text, 0, (up - down) / 2);
     if (text === '6' || text === '9') g.fillRect(-m.width * 0.42, (up + down) / 2 + h * 0.07, m.width * 0.84, h * 0.07);
@@ -109,14 +101,15 @@ function numbersPicture(sides, style, { body, ink }) {
   return t;
 }
 
-const cache = new Map();
-const once = (key, make) => { if (!cache.has(key)) cache.set(key, make()); return cache.get(key); };
+// Things made once per skin. Shapes of the dice stay when the skin changes.
+const shapes = new Map(), looks = new Map();
+const once = (cache, key, make) => { if (!cache.has(key)) cache.set(key, make()); return cache.get(key); };
 
-function makeMesh(body, group) {
-  const { sides, style } = body;
-  const mesh = new T.Mesh(once(`g${sides}`, () => geometry(sides)), new T.MeshStandardMaterial({
-    map: once(`t${sides}${style}${group}`, () => numbersPicture(sides, style, SKIN.groups[group])),
-    roughness: SKIN.roughness, metalness: SKIN.metalness,
+function makeMesh(body, group, { dice }) {
+  const { sides, style } = body, picture = glow => once(looks, `${sides}${style}${group}${glow}`, () => numbersPicture(sides, style, dice.groups[group], dice, glow));
+  const mesh = new T.Mesh(once(shapes, sides, () => geometry(sides)), new T.MeshStandardMaterial({
+    map: picture(false), roughness: dice.roughness, metalness: dice.metalness,
+    ...(dice.glow && { emissive: '#ffffff', emissiveMap: picture(true) }),
   }));
   mesh.castShadow = mesh.receiveShadow = true;
   return mesh;
@@ -135,68 +128,45 @@ function readable(sides, number) {
 
 // --- tray ----------------------------------------------------------------------------------------
 
-function noise(size, paint) {
-  const c = Object.assign(document.createElement('canvas'), { width: size, height: size });
-  paint(c.getContext('2d'), size);
+function picture(paint, repeat = 1) {
+  const c = Object.assign(document.createElement('canvas'), { width: 256, height: 256 });
+  paint(c.getContext('2d'), 256);
   const t = new T.CanvasTexture(c);
-  t.colorSpace = T.SRGBColorSpace; t.wrapS = t.wrapT = T.RepeatWrapping;
+  t.colorSpace = T.SRGBColorSpace; t.wrapS = t.wrapT = T.RepeatWrapping; t.repeat.set(repeat, repeat); t.anisotropy = 8;
   return t;
 }
-const feltPicture = () => noise(256, (g, n) => {
-  g.fillStyle = SKIN.felt; g.fillRect(0, 0, n, n);
-  for (let i = 0; i < 9000; i++) { g.fillStyle = `rgba(${i % 2 ? '255,255,255' : '0,0,0'},${0.05 * Math.random()})`; g.fillRect(Math.random() * n, Math.random() * n, 1 + 2 * Math.random(), 1); }
-});
-const woodPicture = () => noise(256, (g, n) => {
-  g.fillStyle = SKIN.wood; g.fillRect(0, 0, n, n);
-  for (let y = 0; y < n; y += 2) { g.fillStyle = `rgba(${Math.random() < 0.5 ? '0,0,0' : '255,190,120'},${0.16 * Math.random()})`; g.fillRect(0, y, n, 1 + 2 * Math.random()); }
-});
+const surface = (name, { paint, glow, repeat, tint = '#ffffff', roughness, metalness = 0 }) => once(looks, name, () => new T.MeshStandardMaterial({
+  map: picture(paint, repeat), color: tint, roughness, metalness, ...(glow && { emissive: '#ffffff', emissiveMap: picture(glow, repeat) }),
+}));
 
-// Inlaid band: a d20 in the middle, a vine with curls and leaves running out to both sides.
-const INLAY = 7;                             // width to height
-function inlayPicture() {
+const INLAY = 7;                             // width to height of an ornament
+function inlay({ paint, colour, glow = 0 }) {
   const h = 200, w = h * INLAY, c = Object.assign(document.createElement('canvas'), { width: w, height: h }), g = c.getContext('2d');
-  g.strokeStyle = g.fillStyle = SKIN.inlay; g.lineWidth = 5; g.lineJoin = g.lineCap = 'round';
-  const line = (...p) => { g.beginPath(); p.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke(); };
-  const at = (r, deg) => [r * Math.sin(deg * Math.PI / 180), -r * Math.cos(deg * Math.PI / 180)];
+  g.strokeStyle = g.fillStyle = colour; g.lineWidth = 5; g.lineJoin = g.lineCap = 'round';
   g.translate(w / 2, h / 2);
-  const six = [0, 60, 120, 180, 240, 300].map(d => at(82, d)), three = [0, 120, 240].map(d => at(46, d));
-  line(...six, six[0]); line(...three, three[0]);
-  three.forEach((p, i) => { for (const k of [2 * i - 1, 2 * i, 2 * i + 1]) line(p, six[(k + 6) % 6]); });
-  for (const side of [-1, 1]) {
-    g.save(); g.scale(side, 1);
-    const stem = x => 34 * Math.sin((x - 100) / 82 * Math.PI) * (1 - (x - 100) / 900);
-    line(...Array.from({ length: 124 }, (_, i) => [100 + i * 4, stem(100 + i * 4)]));
-    for (let k = 0; k < 6; k++) {            // at each bend a curl to the hollow side and a leaf to the other
-      const x = 141 + k * 82, y = stem(x), up = y > 0 ? -1 : 1, size = 1 - k * 0.09;
-      line(...Array.from({ length: 40 }, (_, i) => { const a = i / 39 * 3.3 * Math.PI, r = 30 * size * (1 - i / 48); return [x + 4 + r * Math.sin(a), y + up * (30 * size - r * Math.cos(a))]; }));
-      g.beginPath(); g.moveTo(x - 6, y - up * 5); g.quadraticCurveTo(x - 4, y - up * 36 * size, x + 30 * size, y - up * 38 * size); g.quadraticCurveTo(x + 24 * size, y - up * 8, x - 6, y - up * 5); g.fill();
-    }
-    g.beginPath(); g.arc(612, 0, 8, 0, 7); g.fill(); line([634, 0], [684, 0]);
-    g.restore();
-  }
-  const t = new T.CanvasTexture(c);
-  t.colorSpace = T.SRGBColorSpace; t.anisotropy = 8;
-  return t;
+  paint(g);
+  const map = new T.CanvasTexture(c);
+  map.colorSpace = T.SRGBColorSpace; map.anisotropy = 8;
+  return new T.MeshStandardMaterial({ map, transparent: true, roughness: 0.4, emissive: colour, emissiveIntensity: glow });
 }
 
 export class Tray {
   // onTap(id of the die, or null beside them), onThrow([x, z], force) after a swipe.
-  constructor(canvas, { onTap, onThrow }) {
-    this.canvas = canvas;
+  constructor(canvas, skin, { onTap, onThrow }) {
+    this.canvas = canvas; this.skin = skin;
     this.renderer = new T.WebGLRenderer({ canvas, antialias: true });     // throws without WebGL
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = T.PCFShadowMap;
     this.scene = new T.Scene();
-    this.scene.background = new T.Color(SKIN.wood).multiplyScalar(0.35);
     this.camera = new T.PerspectiveCamera(28, 1, 1, 300);
-    this.scene.add(new T.HemisphereLight('#fff4e0', '#4a3a2c', 0.9));
-    this.lamp = new T.DirectionalLight('#fff0d8', 2.6);
+    this.sky = new T.HemisphereLight();
+    this.lamp = new T.DirectionalLight();
     this.lamp.castShadow = true;
     this.lamp.shadow.mapSize.set(2048, 2048);
     this.lamp.shadow.bias = -0.0008; this.lamp.shadow.normalBias = 0.03;
-    this.scene.add(this.lamp, this.lamp.target);
-    this.reflections();
+    this.scene.add(this.sky, this.lamp, this.lamp.target);
+    this.light();
     this.frame = { top: 0, bottom: 0 };      // px of the picture under the bars
     this.panel = 0;                          // px above the lower bar that an open panel hides
     this.full = false;
@@ -208,18 +178,36 @@ export class Tray {
     this.resize();
   }
 
+  light() {
+    const { sky, ground, soft, lamp, strong, room, gloss } = this.skin.light;
+    this.sky.color.set(sky); this.sky.groundColor.set(ground); this.sky.intensity = soft;
+    this.lamp.color.set(lamp); this.lamp.intensity = strong;
+    this.scene.background = new T.Color(this.skin.page.back);
+    this.scene.environment?.dispose();
+    this.scene.environment = this.reflections(room);
+    this.scene.environmentIntensity = gloss;
+  }
+
   // A plain dark room with two bright windows, only seen as gloss on the dice.
-  reflections() {
+  reflections(colour) {
     const room = new T.Scene();
-    room.background = new T.Color('#3a3129');
+    room.background = new T.Color(colour);
     for (const [x, y, z, s, c] of [[-9, 7, -7, 4, 4], [10, 5, 4, 3, 2.5]]) {
       const pane = new T.Mesh(new T.PlaneGeometry(s, s), new T.MeshBasicMaterial({ color: new T.Color(c, c, c * 0.9), side: 2 }));
       pane.position.set(x, y, z); pane.lookAt(0, 0, 0); room.add(pane);
     }
-    const make = new T.PMREMGenerator(this.renderer);
-    this.scene.environment = make.fromScene(room, 0.03).texture;
-    this.scene.environmentIntensity = 0.4;
+    const make = new T.PMREMGenerator(this.renderer), { texture } = make.fromScene(room, 0.03);
     make.dispose();
+    return texture;
+  }
+
+  // Afterwards the tray is empty; the caller puts the dice in again with set().
+  setSkin(skin) {
+    this.skin = skin;
+    this.set([]);
+    for (const x of looks.values()) { x.map?.dispose(); x.emissiveMap?.dispose(); x.dispose(); }
+    looks.clear();
+    this.light(); this.fit();
   }
 
   resize() {
@@ -241,12 +229,11 @@ export class Tray {
     const { w, l } = this.size, { wide, high } = RIM;
     for (const m of this.box.children) m.geometry.dispose();
     this.box.clear();
-    const felt = once('felt', () => { const map = feltPicture(); map.repeat.set(3, 3); return new T.MeshStandardMaterial({ map, roughness: 1 }); });
-    const wood = once('wood', () => { const map = woodPicture(); return new T.MeshStandardMaterial({ map, roughness: 0.55 }); });
-    const floor = new T.Mesh(new T.PlaneGeometry(w, l), felt);
+    const floor = new T.Mesh(new T.PlaneGeometry(w, l), surface('floor', this.skin.floor)), rim = surface('rim', this.skin.rim);
     floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; this.box.add(floor);
-    for (const [a, c, x, z] of [[w + 2 * wide, wide, 0, -(l + wide) / 2], [w + 2 * wide, wide, 0, (l + wide) / 2], [wide, l, -(w + wide) / 2, 0], [wide, l, (w + wide) / 2, 0]]) {
-      const side = new T.Mesh(new T.BoxGeometry(a, high, c), wood);
+    for (const [long, x, z] of [[w + 2 * wide, 0, -(l + wide) / 2], [w + 2 * wide, 0, (l + wide) / 2], [l, -(w + wide) / 2, 0], [l, (w + wide) / 2, 0]]) {
+      const side = new T.Mesh(new T.BoxGeometry(long, high, wide), rim);
+      if (x) side.rotation.y = Math.PI / 2;  // turned, not built the other way: the pattern runs along every side
       side.position.set(x, high / 2, z); side.castShadow = side.receiveShadow = true; this.box.add(side);
     }
     this.aim();
@@ -258,16 +245,16 @@ export class Tray {
 
   // The table around the tray, with an inlaid ornament in each strip that a bar covers.
   table() {
-    const { w, l } = this.size, top = once('table', () => { const map = woodPicture(); map.repeat.set(3, 3); return new T.MeshStandardMaterial({ map, color: SKIN.table, roughness: 0.8 }); });
+    const { w } = this.size;
     const flat = (a, b, z, y, material) => {
       const m = new T.Mesh(new T.PlaneGeometry(a, b), material);
       m.rotation.x = -Math.PI / 2; m.position.set(0, y, z); m.receiveShadow = true; this.box.add(m);
     };
-    flat(160, 160, 0, -0.05, top);
-    const h = this.canvas.parentElement.clientHeight || 1, inlay = once('inlay', () => new T.MeshStandardMaterial({ map: inlayPicture(), transparent: true, roughness: 0.4 }));
+    flat(160, 160, 0, -0.05, surface('table', this.skin.table));
+    const h = this.canvas.parentElement.clientHeight || 1, ornament = once(looks, 'ornament', () => inlay(this.skin.ornament));
     for (const [px, from, to] of [[this.frame.top, this.groundAt(1), this.groundAt(1 - 2 * this.frame.top / h)], [this.frame.bottom, this.groundAt(-1 + 2 * this.frame.bottom / h), this.groundAt(-1)]]) {
       const deep = to - from, wide = Math.min(w + 2 * RIM.wide, deep * 0.8 * INLAY);
-      if (px / h > 0.02 && deep > 0.5) flat(wide, wide / INLAY, (from + to) / 2, 0, inlay);
+      if (px / h > 0.02 && deep > 0.5) flat(wide, wide / INLAY, (from + to) / 2, 0, ornament);
     }
   }
   // z of the table at a height of the picture (1 = upper edge, -1 = lower edge).
@@ -301,12 +288,12 @@ export class Tray {
     this.dice = dice.flatMap(die => bodiesOf(die).map((body, i) => {
       const key = `${die.id}/${i}/${body.sides}${body.style}${die.group}`, was = old.get(key);
       old.delete(key);
-      const mesh = was?.mesh ?? makeMesh(body, die.group);
+      const mesh = was?.mesh ?? makeMesh(body, die.group, this.skin);
       if (!was) this.scene.add(mesh);
       return { key, id: die.id, body, mesh, group: die.group, held: die.held, counts: die.counts };
     }));
     for (const { mesh } of old.values()) { this.scene.remove(mesh); mesh.material.dispose(); }
-    for (const d of this.dice) d.mesh.material.color.set(d.counts ? '#ffffff' : '#5c5c5c');
+    for (const { mesh: { material }, counts } of this.dice) { material.color.set(counts ? '#ffffff' : '#5c5c5c'); material.emissiveIntensity = (this.skin.dice.glow ?? 0) * (counts ? 1 : 0.25); }
   }
 
   shelfDepth() {

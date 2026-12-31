@@ -7,8 +7,9 @@ Decisions:   One screen without menus: result on top, tray in the middle, button
              controls become panels behind two visible handles. Handles instead of flicks from the bare
              edge: a flick on the tray throws, and iOS keeps the bottom edge for itself.
              #top and #bottom are only boxes for these panels; without "full" they are display: contents.
-             Group colours: four custom properties, same order as SKIN.groups in tray.js; every group
-             also has its own mark, so colour never carries the meaning alone.
+             All colours and the font of headings are custom properties set by app.js::useSkin; only the two needed
+             before the scripts run stand here. Every group also has its own mark, so colour never carries
+             the meaning alone.
 Constraints: data-t / data-label hold the key of a text in lang/*.js; app.js fills them in.
              'wasm-unsafe-eval' in the security policy is needed by Rapier (Safari 16 and later).
              Relative addresses only: the page lives under /dice-views/.
@@ -26,22 +27,22 @@ Invariants:  Inputs stay at 16 px or more, otherwise iOS zooms the page on focus
 <link rel="icon" href="icon.png">
 <link rel="apple-touch-icon" href="icon.png">
 <style>
-:root{color-scheme:dark;--bg:#1d130c;--panel:#2a1c12;--line:#57402c;--ink:#f5ead6;--soft:#c3ae92;--gold:#e0a526;--g0:#e0a526;--g1:#e5606a;--g2:#efe6d2;--g3:#7ea6ee}
+:root{color-scheme:dark;--bg:#1d130c;--ink:#f5ead6}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip;-webkit-text-size-adjust:100%}
 h1,h2,p,ul,ol{margin:0;padding:0}ul,ol{list-style:none}
 button,input,select{font:inherit;color:inherit}
 button,select{min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);cursor:pointer;touch-action:manipulation}
-input{height:44px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:#140c07}
+input{height:44px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--field)}
 button:disabled{opacity:.4;cursor:default}
-:focus-visible{outline:3px solid var(--gold);outline-offset:1px}
+:focus-visible{outline:3px solid var(--accent);outline-offset:1px}
 [hidden]{display:none!important}
 .soft{color:var(--soft);font-size:14px}
 
 #app{height:100dvh;min-height:600px;display:grid;grid-template:auto auto minmax(200px,1fr) auto/minmax(0,1fr);padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
 header{display:flex;align-items:center;gap:6px;padding:6px 12px 0}
-header h1{font:700 19px Georgia,"Times New Roman",serif;margin-right:auto;white-space:nowrap}
+header h1{font:700 19px var(--font);margin-right:auto;white-space:nowrap}
 header button{border:0;background:none;color:var(--soft);padding:0 8px}
 
 #result{padding:4px 12px 8px;min-height:84px;max-height:190px;overflow-y:auto;display:grid;align-content:safe center;gap:4px}
@@ -51,15 +52,15 @@ header button{border:0;background:none;color:var(--soft);padding:0 8px}
 .numbers button{min-height:36px;min-width:36px;padding:0 6px;border-color:var(--c);line-height:1.05}
 .numbers button small{display:block;font-size:11px;color:var(--soft)}
 .numbers .no{opacity:.5;border-style:dashed;text-decoration:line-through}
-.numbers .held{background:var(--c);color:#1a1008}.numbers .held small{color:inherit}
-.sum{font:700 34px/1 Georgia,"Times New Roman",serif;font-variant-numeric:tabular-nums}
+.numbers .held{background:var(--c);color:var(--on)}.numbers .held small{color:inherit}
+.sum{font:700 34px/1 var(--font);font-variant-numeric:tabular-nums}
 .one .sum{font-size:60px}
 .scrolls .row{align-items:start}               /* a long list scrolls; its sum stays at the top */
 .many .numbers button{min-height:32px}
 
-#view{position:relative;overflow:hidden;background:#20120a}
+#view{position:relative;overflow:hidden;background:var(--back)}
 #view canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
-#note{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);width:max-content;max-width:92%;padding:6px 12px;border-radius:8px;background:#140c07e6;font-size:14px;text-align:center;pointer-events:none}
+#note{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);width:max-content;max-width:92%;padding:6px 12px;border-radius:8px;background:var(--note);font-size:14px;text-align:center;pointer-events:none}
 #release{position:absolute;right:10px;top:10px;min-height:40px}
 
 #controls{display:grid;gap:8px;padding:10px 12px}
@@ -79,13 +80,13 @@ header button{border:0;background:none;color:var(--soft);padding:0 8px}
 #mod output{min-width:38px;text-align:center;font-variant-numeric:tabular-nums}
 #mod button{width:40px;padding:0}
 #roll{flex:1;min-height:54px;font-size:19px}
-.roll{background:var(--gold);border-color:var(--gold);color:#211303;font-weight:700}
+.roll{background:var(--accent);border-color:var(--accent);color:var(--on);font-weight:700}
 .icon{padding:0;width:44px;flex:none}
 .icon svg{width:24px;height:24px;display:block;margin:auto;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 #sound{width:50px}
 #sound[aria-pressed=true] .off,#sound[aria-pressed=false] .on{display:none}
-#shake[aria-pressed=true],#sound[aria-pressed=true]{border-color:var(--gold);color:var(--gold)}
-#problem{color:#ffb4a6}
+#shake[aria-pressed=true],#sound[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
+#problem{color:var(--alarm)}
 
 #top,#bottom{display:contents}
 .grip,#bar{display:none}
@@ -93,18 +94,18 @@ header button{border:0;background:none;color:var(--soft);padding:0 8px}
 /* full screen */
 .full#app{display:block;position:fixed;inset:0;min-height:0;padding:0;overflow:hidden}
 .full #view{position:absolute;inset:0}
-.full #top,.full #bottom{display:block;position:absolute;left:0;right:0;z-index:1;background:#1d130c99}
+.full #top,.full #bottom{display:block;position:absolute;left:0;right:0;z-index:1;background:var(--bar)}
 .full #top{top:0;padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left)}
 .full #bottom{bottom:0;padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
 /* not quite opaque: behind an opaque panel Chrome drops visible parts of the canvas (test_page.py) */
-.full #top.open,.full #bottom.open{background:#1d130cf7}
+.full #top.open,.full #bottom.open{background:var(--open)}
 .full header{display:none}
 .full .open header{display:flex}
 .full #controls{display:none;max-width:560px;margin:auto;max-height:calc(100dvh - 150px);overflow-y:auto}
 .full .open #controls{display:grid;padding-top:0}
-.full #controls>.line:last-child{position:sticky;bottom:-10px;background:#1d130cf7;padding:4px 0 10px;margin-bottom:-10px}
+.full #controls>.line:last-child{position:sticky;bottom:-10px;background:var(--open);padding:4px 0 10px;margin-bottom:-10px}
 .full #result,.full #now{text-shadow:0 1px 3px #000}
-.full #result button:not(.held){background:#2a1c12d9}
+.full #result button:not(.held){background:var(--chip)}
 .full #result{min-height:64px;max-height:30dvh;padding:6px 12px 0;touch-action:none}
 .full #result.scrolls{touch-action:pan-y}
 .full .grip{display:block;border:0;border-radius:0;background:none;touch-action:none}
@@ -121,13 +122,17 @@ header button{border:0;background:none;color:var(--soft);padding:0 8px}
 
 dialog{width:min(560px,94vw);max-height:86dvh;padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--ink)}
 dialog::backdrop{background:#000a}
-dialog h2{font:700 21px Georgia,"Times New Roman",serif;margin:0 0 10px}
+dialog h2{font:700 21px var(--font);margin:0 0 10px}
 dialog h3{margin:14px 0 2px;font-size:16px}
 dialog li{display:flex;gap:6px;align-items:center;padding:6px 0;border-top:1px solid var(--line)}
 dialog li span{flex:1;overflow-wrap:anywhere}
 dialog form{display:flex;gap:6px;margin-bottom:10px}dialog form input{flex:1}
 dialog .end{display:flex;justify-content:flex-end;margin-top:14px}
 #lang{margin-left:8px}
+#looks{display:grid;gap:8px}
+#looks button{display:flex;align-items:center;gap:12px;padding:8px;text-align:left;font-size:18px}
+#looks [aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+#looks canvas{width:112px;height:56px;border-radius:5px;flex:none}
 
 @media(min-width:900px){
   #app:not(.full){grid-template:auto minmax(0,1fr) auto/minmax(0,1fr) 400px}
@@ -145,7 +150,9 @@ dialog .end{display:flex;justify-content:flex-end;margin-top:14px}
   #app:not(.full) #controls{grid-area:3/2;padding:6px 12px;overflow-y:auto;align-content:start}
   #app:not(.full) #controls>.line:last-child{position:sticky;bottom:-6px;background:var(--bg);padding:4px 0 6px}
 }
-@media(max-width:359px){header{gap:0}header h1{font-size:17px}header button{padding:0 6px;font-size:15px}}
+@media(max-width:430px){header{gap:0;padding-inline:10px 6px}header button{padding:0 6px}header .icon{width:38px;padding:0}}
+@media(max-width:379px){header h1{font-size:16px}header button{padding:0 4px;font-size:15px}header .icon{width:34px;padding:0}}
+@media(max-width:339px){header{justify-content:flex-end}header h1{position:absolute;clip-path:inset(50%)}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
 </head>
@@ -157,6 +164,7 @@ dialog .end{display:flex;justify-content:flex-end;margin-top:14px}
     <button id="openSaved" data-t="saved"></button>
     <button id="openLast" data-t="last"></button>
     <button id="openHelp" data-t="help"></button>
+    <button id="openLook" class="icon" data-label="look"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.6 0 2-1 1.6-2.2-.5-1.4.3-2.8 1.9-2.8H18a3 3 0 0 0 3-3c0-5.500-4-10-9-10z"/><path d="M7.500 12h.01M9.500 7.800h.01M14.500 7.800h.01"/></svg></button>
     <button id="full" class="icon" data-label="full" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
   </header>
   <section id="result" data-label="result"></section>
@@ -191,6 +199,9 @@ dialog .end{display:flex;justify-content:flex-end;margin-top:14px}
   <form method="dialog" id="saveForm"><input id="saveName" maxlength="40" data-label="name"><button data-t="save"></button></form>
   <p class="soft" id="saveWhat"></p>
   <ul id="savedList"></ul>
+  <div class="end"><button data-close data-t="close"></button></div>
+</dialog>
+<dialog id="lookDialog"><h2 data-t="look"></h2><div id="looks"></div>
   <div class="end"><button data-close data-t="close"></button></div>
 </dialog>
 <dialog id="lastDialog"><h2 data-t="last"></h2><ol id="lastList"></ol>

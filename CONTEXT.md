@@ -12,8 +12,9 @@ site/app.js          state, controls, one throw from tap to sum, full screen
 site/core.js         rules: written throws, drawing values, keep, sums (no browser code)
 site/shapes.js       geometry and numbering of the dice (no browser code)
 site/throw.js        physics: computes a whole throw as a recording
-site/tray.js         picture: tray, dice, playing a recording, ornaments; SKIN
-site/sound.js        computed sounds, one per hit of the recording
+site/tray.js         picture: tray, dice, playing a recording
+site/skins.js        the looks: colours, surfaces, ornaments, light, page colours, recipes of the sounds
+site/sound.js        computes and plays the sounds, one per hit of the recording
 site/shake.js        shake detection, motion permission
 site/texts.js        choice of language; site/lang/*.js = texts and manual
 site/sw.js           offline use
@@ -36,7 +37,8 @@ Only links that the imports do not show:
 - site/throw.js::simulate → site/sound.js::throw: `hits` with the kinds felt, wood, die
 - site/core.js::draw → site/app.js::toggle, site/tray.js::set: ids of the dice
 - site/app.js::cover → site/tray.js::setFrame, site/tray.js::setPanel: heights in px of the bars in site/index.html
-- site/index.html → site/tray.js::SKIN: group colours in the same order in both
+- site/app.js::useSkin → site/tray.js::setSkin, site/sound.js::setSkin, site/index.html: one skin for picture, sound and page (custom properties)
+- site/skins.js::SKINS → site/lang/en.js, site/lang/de.js: names of the skins, keys skin_<id>
 - site/index.html, site/app.js → site/lang/en.js, site/lang/de.js: keys in data-t, data-label and t()
 - tools/vendor.sh → site/tray.js: parts of three.js that may be used
 - tools/number_faces.js → site/shapes.js::NUMBERS
@@ -46,7 +48,7 @@ Only links that the imports do not show:
 ## Run and test
 ```
 python3 -m http.server -d site        look at the page (no offline use, no shaking on a phone without https)
-npm test                              about half a minute
+npm test                              about a minute
 python3 tools/test_page.py shots/     some minutes; needs Playwright, Pillow and Chrome
 ```
 A push to main publishes if the automatic tests pass. If only the deploy step fails, running it again usually helps.
@@ -55,6 +57,7 @@ A push to main publishes if the automatic tests pass. If only the deploy step fa
 - Plain ES modules, no framework. Import paths in single quotes with `./` and `.js` (the deployment relies on it)
 - Lengths in cm, y up, viewer at +z; px only in site/index.html, app.js::cover and tray.js::setFrame, tray.js::setPanel
 - Errors for the user are core.js::Problem with a text key; every text exists in all languages
+- A new look = one object in site/skins.js::SKINS plus its name in all languages; sizes and behaviour stay the same
 - A new file in site/ also goes into FILES in site/sw.js (tested)
 
 ## Known limitations

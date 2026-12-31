@@ -30,6 +30,7 @@ def serve(folder):
 SPY = """async () => {
   const { Tray } = await import('./tray.js'), { SHAPES, topFace } = await import('./shapes.js');
   window.rests = [];
+  const set = Tray.prototype.set; Tray.prototype.set = function (d) { window.tray = this; return set.call(this, d); };
   const line = Tray.prototype.lineUp, play = Tray.prototype.play, rattle = Tray.prototype.rattle;
   Tray.prototype.play = async function (r, o) { window.tray = this; this.playing = true; window.recording = r; await play.call(this, r, o); this.playing = false; };
   Tray.prototype.rattle = function () { window.rattled = (window.rattled ?? 0) + 1; return rattle.call(this); };
@@ -124,7 +125,7 @@ with sync_playwright() as p:
     ok("one tap throws a saved one", numbers(g)[0][0][0] == "d20" and g.input_value("#text") == "1d20+7")
     g.click("#openLast"); ok("last throws", 5 < g.locator("#lastList li").count() <= 20 and "1d20+7" in g.locator("#lastList li").first.inner_text()); g.click("#lastDialog [data-close]")
     g.reload(); ok("remembered after reload", g.input_value("#text") == "1d20+7" and g.locator("#quick button").count() == 1)
-    g.click("#openHelp"); ok("manual", g.locator("#manual h3").count() == 11); g.select_option("#lang", "de"); shot(g, "8-help")
+    g.click("#openHelp"); ok("manual", g.locator("#manual h3").count() == 12); g.select_option("#lang", "de"); shot(g, "8-help")
     ok("German", "Schütteln" in g.inner_text("#manual")); g.click("#helpDialog [data-close]"); ok("German button", g.inner_text("#roll") == "Würfeln")
     ok("no errors on the page", not g.errors, g.errors)
 
@@ -191,6 +192,20 @@ with sync_playwright() as p:
         ok("reopened in full screen: upper bar as low as before", bar <= 0.3 * h + 40, bar); g.evaluate(SPY); g.click("#rollBar"); done(g); g.wait_for_timeout(700)
         ok("and the whole rim in sight", g.evaluate(RIM))
         g.click("#bottomGrip"); ok("dice panel fits", g.evaluate("document.querySelector('#bottom').getBoundingClientRect().top >= 0 && (r => r.bottom <= innerHeight)(document.querySelector('#roll').getBoundingClientRect())")); shot(g, f"15-dice-{w}")
+
+    # --- skins ---------------------------------------------------------------------------------------
+    look = lambda g: g.evaluate("[getComputedStyle(document.documentElement).getPropertyValue('--bg'), getComputedStyle(document.body).backgroundColor, tray?.skin.page.bg].join()")
+    for skin, bg, rgb in (("scifi", "#0a0f16", "rgb(10, 15, 22)"), ("dungeon", "#171412", "rgb(23, 20, 18)"), ("classic", "#1d130c", "rgb(29, 19, 12)")):
+        g = page(393, 760, "#2d20kh1+5;3d6;2d8;2d10+1d12+1d4+1d100", script=ASK % "granted"); roll(g); before = numbers(g)
+        g.click("#openLook"); shot(g, "17-looks"); g.click(f"[data-skin={skin}]"); g.wait_for_timeout(500)
+        ok(f"{skin}: page and tray change", look(g) == f"{bg},{rgb},{bg}", look(g)); ok(f"{skin}: the throw stays", numbers(g) == before); shot(g, f"18-{skin}")
+        roll(g); ok(f"{skin}: values on top", all(d["want"] == d["shown"] for r in g.evaluate("rests") for d in r))
+        g.click("#full"); g.wait_for_timeout(700); shot(g, f"19-{skin}-full"); ok(f"{skin}: rim in sight", g.evaluate(RIM))
+        g.reload(); g.wait_for_timeout(300); ok(f"{skin}: remembered", g.evaluate("getComputedStyle(document.body).backgroundColor") == rgb and "full" in g.get_attribute("#app", "class")); ok(f"{skin}: no errors", not g.errors, g.errors)
+    g = page(393, 760); g.click("#roll"); g.evaluate("document.querySelector('[data-skin=scifi]').click()"); done(g); ok("no change of skin during a throw", look(g).startswith("#1d130c"))
+    for w in (320, 360, 393):
+        for lang in ("en-GB", "de-DE"):
+            g = page(w, 760, locale=lang); ok(f"header fits {w} px, {lang}", g.evaluate("(h => h.scrollWidth <= h.clientWidth && [...h.children].every(e => e.scrollWidth <= e.clientWidth + 1))(document.querySelector('header'))"))
 
     # --- sound ---------------------------------------------------------------------------------------
     EAR = """window.heard = []; window.cut = 0; const start = AudioBufferSourceNode.prototype.start, stop = AudioBufferSourceNode.prototype.stop;

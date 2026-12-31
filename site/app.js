@@ -1,6 +1,6 @@
 // === CONTEXT ===
 // Purpose:     State and controls of Dice Views: which dice, one throw from tap to sum, holding,
-//              saved and last throws, shaking.
+//              saved and last throws, shaking, full screen, choice of the look.
 // Decisions:   The written throw is the single form in which a throw is saved, linked and shown; buttons
 //              and text field both change `groups`.
 //              The sum appears only after the dice have come to rest, so it does not spoil the throw.
@@ -14,7 +14,7 @@
 //              last time, the first tap on Roll asks.
 // Invariants:  Changing the dice drops the last result and everything held (ids refer to the old throw).
 //              Stored data and links are read through core.parse; names are shown as plain text.
-// Related:     core.js (rules), throw.js (physics), tray.js (picture), shake.js, sound.js, texts.js
+// Related:     core.js (rules), throw.js (physics), tray.js (picture), shake.js, sound.js, skins.js, texts.js
 // Tests:       tools/test_page.py
 // === END CONTEXT ===
 import { SIDES, MAX_GROUPS, Problem, parse, format, hasRoom, draw, evaluate } from './core.js';
@@ -22,6 +22,7 @@ import { loadPhysics, simulate } from './throw.js';
 import { Tray } from './tray.js';
 import { allowMotion, mustAsk, listen } from './shake.js';
 import { Sound } from './sound.js';
+import { SKINS } from './skins.js';
 import { LANGUAGES, language, setLanguage, t, manual } from './texts.js';
 
 const $ = id => document.getElementById(id);
@@ -49,6 +50,7 @@ function load() {
     shake: raw?.shake === true,
     sound: raw?.sound === true,
     full: raw?.full === true,
+    skin: Object.hasOwn(SKINS, raw?.skin ?? '') ? raw.skin : 'classic',
   };
 }
 // CTX: What visitors have stored under KEY (and links they have sent) must stay readable by later versions.
@@ -63,7 +65,7 @@ let groups = parse(store.text), selected = 0;
 let dice = null;                             // the last throw, null before it
 let busy = false, message = null, note = null, ms = null;
 let tray = null, physics = null, stopListening = null, stopRattle = null;
-const sound = new Sound();
+const sound = new Sound(SKINS[store.skin].sound);
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 
 const name = sides => `d${sides}`;
@@ -280,11 +282,55 @@ function showDialogs() {
   if (!store.saved.length) $('savedList').append(el('li', { className: 'soft', textContent: t('nothingSaved') }));
   $('lastList').replaceChildren(...store.last.map(l => el('li', {}, el('span', { textContent: l.text }), el('b', { textContent: l.sums.join(' | ') }))));
   if (!store.last.length) $('lastList').append(el('li', { className: 'soft', textContent: t('nothingThrown') }));
+  $('looks').replaceChildren(...Object.entries(SKINS).map(([id, skin]) => {
+    const b = el('button', { disabled: busy, onclick: () => { useSkin(id); $('lookDialog').close(); } }, lookPicture(id, skin), t(`skin_${id}`));
+    b.setAttribute('aria-pressed', id === store.skin); b.dataset.skin = id;
+    return b;
+  }));
   $('manual').replaceChildren(...manual().flatMap(([title, body]) => [el('h3', { textContent: title }), el('p', { textContent: body })]));
   $('measured').textContent = ms === null ? '' : t('measured', { ms: Math.round(ms) });
 }
 
 function show() { showResult(); showControls(); showDialogs(); cover(); }
+
+// --- skins ---------------------------------------------------------------------------------------
+
+// A small sample: rim, floor and a die of each group.
+const samples = {};
+function lookPicture(id, { rim, floor, dice }) {
+  if (samples[id]) return samples[id];
+  const c = samples[id] = el('canvas', { width: 224, height: 112 }), g = c.getContext('2d');
+  if (!g) return c;
+  const patch = (paint, x, y, w, h) => { const p = el('canvas', { width: 256, height: 256 }); paint(p.getContext('2d'), 256); g.drawImage(p, x, y, w, h); };
+  patch(rim.paint, 0, 0, 224, 112); patch(floor.paint, 14, 14, 196, 84);
+  dice.groups.forEach(({ body, ink }, i) => {
+    g.fillStyle = body; g.strokeStyle = ink; g.lineWidth = 2;
+    g.beginPath(); g.roundRect(26 + i * 45, 37, 37, 38, 7); g.fill(); g.stroke();
+    g.fillStyle = ink; g.font = `700 25px ${dice.font}`; g.textAlign = 'center'; g.fillText([3, 5, 2, 4][i], 44.5 + i * 45, 65);
+  });
+  return c;
+}
+
+function pageColours({ groups, font, onAccent, ...page }) {
+  const set = (name, value) => document.documentElement.style.setProperty(`--${name}`, value);
+  for (const [name, value] of Object.entries(page)) set(name, value);
+  groups.forEach((colour, i) => set(`g${i}`, colour));
+  set('font', font); set('on', onAccent);
+  set('bar', `${page.bg}99`); set('open', `${page.bg}f7`); set('chip', `${page.panel}d9`); set('note', `${page.field}e6`);
+  document.querySelector('meta[name=theme-color]').content = page.bg;
+}
+// CTX: Changes picture, sound and page together.
+// Depends: site/skins.js::SKINS, site/tray.js::setSkin, site/sound.js::setSkin
+// Invariant: never during a throw; setSkin() empties the tray, so the dice are put in again right after.
+function useSkin(id) {
+  if (busy) return;
+  const skin = SKINS[id];
+  store.skin = id; keep();
+  pageColours(skin.page); sound.setSkin(skin.sound);
+  reserved = '';                             // another font, another height of the result
+  if (tray) { tray.setSkin(skin); if (dice) { tray.set(arranged(true)); tray.place(); tray.wake(); } else preview(); }
+  show();
+}
 
 function showTexts() {
   document.documentElement.lang = language();
@@ -401,7 +447,7 @@ $('text').onkeydown = e => { if (e.key === 'Enter') { e.currentTarget.blur(); ta
 for (const [id, by] of [['modLess', -1], ['modMore', 1]]) $(id).onclick = () => { const g = groups[selected]; g.mod = Math.max(-999, Math.min(999, g.mod + by)); changed(); };
 $('release').onclick = () => { for (const d of dice) d.held = false; tray?.set(arranged(true)); tray?.lineUp(still.matches ? 0 : 0.25); show(); };
 $('shake').onclick = () => switchShake(!stopListening);
-for (const [button, dialog] of [['openSaved', 'savedDialog'], ['openLast', 'lastDialog'], ['openHelp', 'helpDialog']]) $(button).onclick = () => { readText(); $(dialog).showModal(); };
+for (const [button, dialog] of [['openSaved', 'savedDialog'], ['openLast', 'lastDialog'], ['openHelp', 'helpDialog'], ['openLook', 'lookDialog']]) $(button).onclick = () => { readText(); $(dialog).showModal(); };
 for (const b of document.querySelectorAll('[data-close]')) b.onclick = () => b.closest('dialog').close();
 $('saveForm').onsubmit = e => {
   e.preventDefault();
@@ -420,9 +466,10 @@ function readLink() {
 }
 addEventListener('hashchange', readLink);
 
+pageColours(SKINS[store.skin].page);
 $('text').value = format(groups);
 try {
-  tray = new Tray($('tray'), { onTap: id => { if (id) toggle(id, 'held'); else closePanels(); }, onThrow: (dir, force) => roll({ dir, force }) });
+  tray = new Tray($('tray'), SKINS[store.skin], { onTap: id => { if (id) toggle(id, 'held'); else closePanels(); }, onThrow: (dir, force) => roll({ dir, force }) });
 } catch (e) { console.warn('No 3D picture:', e); note = 'noPicture'; }
 $('shake').hidden = !(typeof DeviceMotionEvent !== 'undefined' && isSecureContext && matchMedia('(pointer: coarse)').matches);
 sound.on = store.sound;

@@ -1,6 +1,7 @@
 export default {
   name: 'Deutsch', language: 'Sprache',
   saved: 'Gemerkt', last: 'Letzte', help: 'Hilfe', close: 'Schließen', result: 'Ergebnis', dice: 'Würfel',
+  look: 'Aussehen', skin_classic: 'Klassisch', skin_scifi: 'Science-Fiction', skin_dungeon: 'Verlies',
   full: 'Vollbild', sound: 'Ton', menu: 'Menü', choose: 'Würfel wählen',
   roll: 'Würfeln', again: 'Nochmal würfeln', shake: 'Schütteln', release: 'Alle lösen',
   start: 'Würfel wählen und werfen.', ready: 'Bereit: {text}', rolling: 'Die Würfel rollen…', loading: 'Physik wird geladen…',
@@ -20,6 +21,7 @@ export default {
     ['Würfeln', 'Tippe die Würfel an, die du brauchst, dann auf „Würfeln“. Ein Wisch über die Schale wirft in diese Richtung. Ein Tipp auf die Schale überspringt das Rollen.'],
     ['Schütteln', 'Auf Handy und Tablet: „Schütteln“ einschalten, bei Nachfrage den Zugriff auf Bewegungen erlauben und schütteln. Die Würfel klappern und fliegen, wenn du aufhörst. Wie du wischst oder schüttelst, ändert nie das Ergebnis.'],
     ['Vollbild', 'Die Taste mit den vier Ecken füllt den Bildschirm mit der Schale. Schnippe die Leiste unten nach oben für die Würfel, das Ergebnis oben nach unten für das Menü, oder tippe die kleinen Griffe an. Ein Wisch an jeder anderen Stelle wirft. Auf dem iPhone verschwinden die Browserleisten nur, wenn du die Seite zum Home-Bildschirm hinzufügst und dort öffnest.'],
+    ['Aussehen', 'Die Palette im Menü wechselt Würfel, Schale, Farben und Geräusche: klassisch, Science-Fiction oder Verlies. Der Wurf selbst bleibt gleich.'],
     ['Ton', 'Der Lautsprecher neben „Würfeln“ schaltet das Geräusch der Würfel ein oder aus. Ist das iPhone stumm, sind es auch die Würfel.'],
     ['Halten', 'Tippe einen Würfel in der Schale an, um ihn zu halten. Der nächste Wurf lässt ihn liegen und wirft die anderen. Nochmal tippen löst ihn.'],
     ['Auslassen', 'Tippe eine Zahl über der Schale an, um sie aus der Summe zu nehmen. Mit Tastatur hält H auf einer Zahl den Würfel.'],

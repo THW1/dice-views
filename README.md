@@ -10,6 +10,7 @@ A dice tray in the browser for tabletop role-playing and board games: pick dice,
 - Throw with a button, a swipe across the tray, or by shaking the phone
 - Written throws such as `2d20kh1+1d4+5; 2d6`, also as a link: `https://thw1.github.io/dice-views/#2d20kh1+5`
 - Full screen with panels to flick in, and optional sounds that follow every hit of the simulation
+- Three looks: classic, sci-fi and dungeon
 - English and German, works offline after the first visit, sends nothing anywhere
 
 ## Is it fair?
@@ -21,7 +22,7 @@ Each value is drawn first with `crypto.getRandomValues()`, without favouring low
 No build step: serve `site/` with any web server, for example `python3 -m http.server -d site`.
 
 ```
-npm test                              rules, shapes, physics, shaking, sounds, texts
+npm test                              rules, shapes, physics, shaking, sounds, looks, texts
 python3 tools/test_page.py shots/     whole page in Chrome (needs Playwright), some minutes
 tools/vendor.sh                       fetch three.js and Rapier again
 ```
