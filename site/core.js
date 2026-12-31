@@ -80,9 +80,9 @@ export function draw(groups, held = [], next) {
 
 const byRank = (a, b) => b.sides - a.sides || b.value - a.value;
 
-// Per group: dice sorted for display, each with `counts`, and the sum.
+// Per group: dice sorted for display, each with `counts`, and the sum. A new group without dice (always the last) is left out.
 export function evaluate(groups, dice) {
-  return groups.map((g, group) => {
+  return groups.filter(g => g.terms.length).map((g, group) => {
     const mine = dice.filter(d => d.group === group);
     const counting = new Set(g.terms.flatMap((t, term) => {
       const own = mine.filter(d => d.term === term && !d.out).sort(byRank);

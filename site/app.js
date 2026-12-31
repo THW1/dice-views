@@ -87,6 +87,12 @@ function preview() {
   tray.place(); tray.wake();
 }
 
+// Puts the dice where they belong without motion: the last throw, or the preview before it.
+function lay() {
+  if (!tray) return;
+  if (dice) { tray.set(arranged(true)); tray.place(); tray.wake(); } else preview();
+}
+
 // Reads the text field. While typing (`quiet`) an unfinished throw is no error yet.
 // CTX: Runs on every key, so that leaving the field changes nothing. Rebuilding the buttons when the field
 //      loses the focus would swallow the tap that took it (found by tools/test_page.py).
@@ -117,7 +123,7 @@ async function roll({ dir = [0, -1], force = 1 } = {}) {
   if (busy) { if (tray) tray.skip = true; return; }
   closePanels();
   stopRattle?.(); stopRattle = null; sound.stop();     // Roll tapped in the middle of shaking
-  if (!readText()) { preview(); return; }
+  if (!readText()) { lay(); show(); return; }
   const held = dice?.filter(d => d.held) ?? [];
   if (dice && held.length === dice.length) { message = new Problem('allHeld'); show(); return; }
   busy = true; message = null; note = null;
@@ -134,7 +140,8 @@ async function roll({ dir = [0, -1], force = 1 } = {}) {
         await tray.play(run, { onStart: seconds => sound.throw(run, seconds), onSkip: () => sound.stop() });
       }
     }
-  } finally { busy = false; }
+  } catch (e) { console.warn('The throw could not be shown:', e); note = 'noPhysics'; }     // the values are drawn already
+  busy = false;
   const result = evaluate(groups, dice);
   store.last = [{ text: format(groups), sums: result.map(g => g.sum) }, ...store.last].slice(0, MAX_LAST);
   keep();
@@ -169,7 +176,7 @@ function rows(result) {
       b.dataset.id = d.id;
       b.setAttribute('aria-label', t('die', d) + (state ? `, ${t(state)}` : ''));
       b.setAttribute('aria-keyshortcuts', 'h');
-      b.onkeydown = e => { if (e.key.toLowerCase() === 'h') { toggle(d.id, 'held'); $('result').querySelector(`[data-id="${d.id}"]`)?.focus(); } };
+      b.onkeydown = e => { if (e.key.toLowerCase() === 'h') { toggle(d.id, 'held'); } };
       return b;
     }));
     if (g.mod) numbers.append(el('span', { textContent: g.mod < 0 ? `− ${-g.mod}` : `+ ${g.mod}` }));
@@ -291,7 +298,12 @@ function showDialogs() {
   $('measured').textContent = ms === null ? '' : t('measured', { ms: Math.round(ms) });
 }
 
-function show() { showResult(); showControls(); showDialogs(); cover(); }
+// The buttons are made anew each time; whoever works with the keyboard must not lose the place.
+function show() {
+  const box = document.activeElement?.closest('#result, #dice, #groups, #quick, #savedList'), list = () => [...box.querySelectorAll('button')], at = box ? list().indexOf(document.activeElement) : -1;
+  showResult(); showControls(); showDialogs(); cover();
+  if (at >= 0 && !document.activeElement?.closest('button')) list()[Math.min(at, list().length - 1)]?.focus({ preventScroll: true });
+}
 
 // --- skins ---------------------------------------------------------------------------------------
 
@@ -328,7 +340,7 @@ function useSkin(id) {
   store.skin = id; keep();
   pageColours(skin.page); sound.setSkin(skin.sound);
   reserved = '';                             // another font, another height of the result
-  if (tray) { tray.setSkin(skin); if (dice) { tray.set(arranged(true)); tray.place(); tray.wake(); } else preview(); }
+  tray?.setSkin(skin); lay();
   show();
 }
 
@@ -359,7 +371,10 @@ function onShake({ type, force }) {
   }
 }
 async function switchShake(on) {
-  if (!on) { stopListening?.(); stopListening = null; store.shake = false; note = null; keep(); show(); return; }
+  if (!on) {
+    if (stopRattle) { stopRattle(); stopRattle = null; lay(); }     // switched off in the middle of shaking
+    stopListening?.(); stopListening = null; store.shake = false; note = null; keep(); show(); return;
+  }
   if (!await allowMotion()) { store.shake = false; note = 'shakeRefused'; keep(); show(); return; }
   if (stopListening) return;                 // tapped twice while the question was open
   stopListening = listen(onShake, () => { stopListening = null; store.shake = false; note = 'noSensor'; keep(); show(); });
@@ -447,13 +462,13 @@ $('text').onkeydown = e => { if (e.key === 'Enter') { e.currentTarget.blur(); ta
 for (const [id, by] of [['modLess', -1], ['modMore', 1]]) $(id).onclick = () => { const g = groups[selected]; g.mod = Math.max(-999, Math.min(999, g.mod + by)); changed(); };
 $('release').onclick = () => { for (const d of dice) d.held = false; tray?.set(arranged(true)); tray?.lineUp(still.matches ? 0 : 0.25); show(); };
 $('shake').onclick = () => switchShake(!stopListening);
-for (const [button, dialog] of [['openSaved', 'savedDialog'], ['openLast', 'lastDialog'], ['openHelp', 'helpDialog'], ['openLook', 'lookDialog']]) $(button).onclick = () => { readText(); $(dialog).showModal(); };
+for (const [button, dialog] of [['openSaved', 'savedDialog'], ['openLast', 'lastDialog'], ['openHelp', 'helpDialog'], ['openLook', 'lookDialog']]) $(button).onclick = () => { readText(); $(dialog).showModal(); $(dialog).querySelector('[aria-pressed=true]')?.focus(); };     // else the first button gets the frame of the focus and looks chosen
 for (const b of document.querySelectorAll('[data-close]')) b.onclick = () => b.closest('dialog').close();
 $('saveForm').onsubmit = e => {
   e.preventDefault();
-  const text = format(groups), title = $('saveName').value.trim() || text;
+  const text = format(groups), title = ($('saveName').value.trim() || text).slice(0, 40);
   if (!text) return;
-  store.saved = [...store.saved.filter(s => s.name !== title), { name: title.slice(0, 40), text }];
+  store.saved = [...store.saved.filter(s => s.name !== title), { name: title, text }];
   $('saveName').value = ''; keep(); show();
 };
 $('lang').onchange = e => { setLanguage(e.target.value); showTexts(); };

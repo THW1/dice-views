@@ -174,6 +174,8 @@ export class Tray {
     this.box = new T.Group();
     this.scene.add(this.box);
     this.gestures(onTap, onThrow);
+    // Phones take the graphics memory from pages in the background; what was drawn into it is made anew.
+    canvas.addEventListener('webglcontextrestored', () => { this.light(); this.wake(); });
     new ResizeObserver(() => this.resize()).observe(canvas.parentElement);
     this.resize();
   }
@@ -183,8 +185,9 @@ export class Tray {
     this.sky.color.set(sky); this.sky.groundColor.set(ground); this.sky.intensity = soft;
     this.lamp.color.set(lamp); this.lamp.intensity = strong;
     this.scene.background = new T.Color(this.skin.page.back);
-    this.scene.environment?.dispose();
-    this.scene.environment = this.reflections(room);
+    this.mirror?.dispose();
+    this.mirror = this.reflections(room);
+    this.scene.environment = this.mirror.texture;
     this.scene.environmentIntensity = gloss;
   }
 
@@ -196,9 +199,9 @@ export class Tray {
       const pane = new T.Mesh(new T.PlaneGeometry(s, s), new T.MeshBasicMaterial({ color: new T.Color(c, c, c * 0.9), side: 2 }));
       pane.position.set(x, y, z); pane.lookAt(0, 0, 0); room.add(pane);
     }
-    const make = new T.PMREMGenerator(this.renderer), { texture } = make.fromScene(room, 0.03);
+    const make = new T.PMREMGenerator(this.renderer), target = make.fromScene(room, 0.03);
     make.dispose();
-    return texture;
+    return target;
   }
 
   // Afterwards the tray is empty; the caller puts the dice in again with set().
@@ -350,7 +353,7 @@ export class Tray {
     });
   }
 
-  lineUp(seconds = LINE_UP) { return this.glide(this.places(), seconds); }
+  async lineUp(seconds = LINE_UP) { await this.glide(this.places(), seconds); this.skip = false; }     // a tap skips this movement, not the next
 
   // CTX: Expects a recording made for the dice that are not held, in the order of this.dice, in arena().
   // Depends: site/throw.js::simulate
@@ -371,6 +374,7 @@ export class Tray {
       return { p, q: q.multiply(turns[i]) };
     };
     this.skip = false;
+    this.moving = (this.moving ?? 0) + 1;    // for the whole throw: between its parts the tray must not change its size
     const goal = this.places();              // held dice go to the shelf, the others into the hand
     loose.forEach((d, i) => { const s = pose(0, i); goal.set(d, { p: s.p.clone(), q: s.q.clone(), s: 1 }); });
     await this.glide(goal, PICK_UP);
@@ -382,6 +386,7 @@ export class Tray {
     if (quick) onSkip?.();
     this.skip = false;                       // a tap skips the throw, not later movements
     await this.lineUp(quick ? 0.15 : LINE_UP);
+    this.moving--; this.settle();
   }
 
   // Shaking the phone: loose dice rattle above the tray until stop() is called.
@@ -410,17 +415,18 @@ export class Tray {
       let t0;
       const tick = now => {
         t0 ??= now;
-        const x = this.skip || document.hidden ? 1 : Math.min(1, (now - t0) / 1000 / seconds);
+        const x = this.skip || document.hidden || !seconds ? 1 : Math.min(1, (now - t0) / 1000 / seconds);
         change(x); this.draw();
         if (x < 1) { requestAnimationFrame(tick); return; }
-        this.moving--;
-        if (!this.moving && this.resized) { this.resized = false; this.fit(); this.place(); this.draw(); }
-        done();
+        this.moving--; this.settle(); done();
       };
       // A hidden tab gets no animation frames; finish at once instead of hanging.
       if (document.hidden) tick(0); else requestAnimationFrame(tick);
     });
   }
+
+  // A change of size while something moved takes effect afterwards.
+  settle() { if (!this.moving && this.resized) { this.resized = false; this.fit(); this.place(); this.draw(); } }
 
   draw() { this.renderer.render(this.scene, this.camera); }
   wake() { if (!this.moving && !this.waiting) { this.waiting = true; requestAnimationFrame(() => { this.waiting = false; this.draw(); }); } }

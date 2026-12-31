@@ -54,6 +54,7 @@ with sync_playwright() as p:
     server, url = serve(SITE)
 
     def page(width=390, height=700, link="", phone=True, start=True, script=None, **more):
+        for old in browser.contexts: old.close()               # some 60 pages with 3D pictures at once fill the memory
         c = browser.new_context(viewport={"width": width, "height": height}, has_touch=phone, is_mobile=phone, locale=more.pop("locale", "en-GB"), **more)
         g = c.new_page(); g.errors = []
         g.on("pageerror", lambda e: g.errors.append(str(e)))
@@ -202,6 +203,7 @@ with sync_playwright() as p:
         roll(g); ok(f"{skin}: values on top", all(d["want"] == d["shown"] for r in g.evaluate("rests") for d in r))
         g.click("#full"); g.wait_for_timeout(700); shot(g, f"19-{skin}-full"); ok(f"{skin}: rim in sight", g.evaluate(RIM))
         g.reload(); g.wait_for_timeout(300); ok(f"{skin}: remembered", g.evaluate("getComputedStyle(document.body).backgroundColor") == rgb and "full" in g.get_attribute("#app", "class")); ok(f"{skin}: no errors", not g.errors, g.errors)
+        g.evaluate("document.querySelector('#openLook').click()"); at = g.evaluate("document.activeElement.dataset.skin"); ok(f"{skin}: the menu opens on the current look", at == skin, at); shot(g, f"20-{skin}-menu")
     g = page(393, 760); g.click("#roll"); g.evaluate("document.querySelector('[data-skin=scifi]').click()"); done(g); ok("no change of skin during a throw", look(g).startswith("#1d130c"))
     for w in (320, 360, 393):
         for lang in ("en-GB", "de-DE"):
@@ -231,16 +233,49 @@ with sync_playwright() as p:
     g = page(start=False, script="HTMLCanvasElement.prototype.getContext = () => null;"); ok("missing 3D is explained", "3D" in g.inner_text("#note")); g.click("#roll"); g.wait_for_selector(".sum", timeout=3000); ok("works without 3D", len(numbers(g)[0]) == 2)
     c = browser.new_context(); g = c.new_page(); g.route("**/rapier.js", lambda r: r.abort()); g.goto(url); g.click("#roll"); done(g); ok("works without physics", "physics" in g.inner_text("#note"))
 
+    # --- found in the review of 2026-12-31 -----------------------------------------------------------
+    where = lambda g: g.evaluate("tray.dice.map(d => ({ want: d.body.number, x: d.mesh.position.x, z: d.mesh.position.z, s: d.mesh.scale.x }))")
+    g = page(reduced_motion="reduce"); g.click("#roll"); g.wait_for_selector(".sum"); g.click("#result .numbers button"); g.wait_for_timeout(300)
+    ok("reduced motion: dice stay visible after a tap on a number", all(isinstance(v, (int, float)) and v == v for d in where(g) for v in d.values()), where(g))
+    g = page(); roll(g); before = where(g); g.fill("#text", "nonsense"); g.click("#roll"); g.wait_for_timeout(300); ok("a refused text leaves the last throw in the tray", [d["want"] for d in where(g)] == [d["want"] for d in before], where(g))
+    g = page(); g.click("#newGroup"); roll(g); ok("an empty new group has no sum", len(sums(g)) == 1, sums(g))
+    g = page(link="#1d20+1d12+1d10+1d8+1d6+1d4;2d20kh1+1d12+1d10+1d8+1d6+1d4"); g.click("#openSaved")
+    for _ in range(2): g.click("#saveForm button")
+    ok("a long throw is saved once", g.locator("#savedList li").count() == 1, g.locator("#savedList li").count())
+    g = page(); roll(g); x, y = middle(g, "#view"); g.click("#result .numbers button"); g.mouse.click(x, y - 100); g.wait_for_timeout(500); ok("a tap during a small movement skips only that", g.evaluate("!tray.skip"))
+    g = page(script=ASK % "granted"); roll(g); g.evaluate(CALM); g.click("#shake"); g.wait_for_selector("#shake[aria-pressed=true]"); g.evaluate("""() => { for (let i = 0; i < 6; i++) { const x = i % 2 ? 20 : -20;
+        dispatchEvent(new DeviceMotionEvent('devicemotion', { acceleration: { x, y: 0, z: 0 }, accelerationIncludingGravity: { x, y: 9.8, z: 0 } })); } }"""); rattles = g.evaluate("tray.rattling"); g.evaluate("document.querySelector('#shake').click()"); g.wait_for_timeout(600)
+    ok("switching Shake off ends the rattling", rattles and not g.evaluate("tray.rattling"), rattles)
+    g = page(); roll(g); g.evaluate("""async () => { const l = tray.renderer.getContext().getExtension('WEBGL_lose_context'); window.drawn = 0; l.loseContext(); await new Promise(r => setTimeout(r, 300));
+        const draw = tray.draw; tray.draw = function () { drawn++; return draw.call(this); }; l.restoreContext(); await new Promise(r => setTimeout(r, 600)); }"""); ok("picture comes back after the graphics memory was lost", g.evaluate("drawn") > 0); ok("no errors then", not g.errors, g.errors)
+    g = page(); g.click("#roll"); g.evaluate("(async () => { while (!tray.playing) await new Promise(r => setTimeout(r, 5)); })()"); g.evaluate("window.was = tray.size.w"); g.set_viewport_size({"width": 700, "height": 700}); g.wait_for_timeout(700); ok("turning the phone while dice roll keeps their tray", g.evaluate("!tray.playing || tray.size.w === was")); done(g); g.wait_for_timeout(500); ok("and adapts it afterwards", g.evaluate("tray.size.w !== was"))
+    g = page(); g.focus("#dice [data-sides='6']"); g.keyboard.press("Enter"); g.keyboard.press("Enter"); ok("the keyboard keeps its place", g.input_value("#text") == "1d20+1d4+2d6", g.input_value("#text"))
+    g = page(); g.evaluate("(async () => { const { Tray } = await import('./tray.js'); Tray.prototype.arena = () => { throw new Error('physics broke'); }; })()"); g.click("#roll"); g.wait_for_timeout(1500); ok("a failing simulation still gives the result", len(sums(g)) == 1)
+
     # --- offline, on a copy prepared like the deployment ----------------------------------------------
     copy = Path(tempfile.mkdtemp()) / "site"; shutil.copytree(SITE, copy)
     steps = re.findall(r"^\s+(sed -i .*|test .*|grep -q .*|! grep .*)$", (SITE.parent / ".github/workflows/pages.yml").read_text(), re.M)
     import subprocess
     subprocess.run(["bash", "-ec", "\n".join(steps)], cwd=copy.parent, env={**os.environ, "GITHUB_SHA": "abcdef0123"}, check=True)
     server2, url2 = serve(copy)
+    for old in browser.contexts: old.close()
     c = browser.new_context(); g = c.new_page(); errors = []; g.on("pageerror", lambda e: errors.append(str(e)))
     g.goto(url2); g.evaluate("navigator.serviceWorker.ready.then(() => true)"); g.wait_for_timeout(500)
     ok("every script loaded once, with version", g.evaluate("(() => { const l = performance.getEntriesByType('resource').map(r => r.name).filter(n => n.includes('.js') && !n.includes('sw.js')); return l.every(n => n.endsWith('?v=abcdef0')) && new Set(l).size === l.length; })()"))
     server2.shutdown(); server2.server_close()
     g.reload(); g.click("#roll"); done(g); ok("works offline", len(sums(g)) == 1 and "physics" not in g.inner_text("body")); ok("no errors offline", not errors, errors)
+
+    # --- a new version while the browser still has the old page in its cache --------------------------------
+    class Cached(Quiet):
+        def end_headers(self): self.send_header("Cache-Control", "no-cache" if "sw.js" in self.path else "max-age=600"); super().end_headers()
+    folder = Path(tempfile.mkdtemp()); copy = folder / "site"
+    def deploy(version):
+        shutil.rmtree(copy, ignore_errors=True); shutil.copytree(SITE, copy)
+        lines = re.findall(r"^\s+(sed -i .*)$", (SITE.parent / ".github/workflows/pages.yml").read_text(), re.M)
+        subprocess.run(["bash", "-ec", "\n".join(lines)], cwd=folder, env={**os.environ, "GITHUB_SHA": version}, check=True)
+    deploy("1111111"); s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Cached, directory=str(copy))); threading.Thread(target=s.serve_forever, daemon=True).start(); url3 = f"http://127.0.0.1:{s.server_port}/"
+    c = browser.new_context(); g = c.new_page(); g.goto(url3); g.evaluate("navigator.serviceWorker.ready.then(() => true)"); g.wait_for_timeout(500)
+    deploy("2222222"); g.goto("about:blank"); g.goto(url3); g.wait_for_timeout(500); g.evaluate("navigator.serviceWorker.getRegistration().then(r => r.update()).then(() => true)"); g.wait_for_timeout(3000)
+    ok("the store of the new version holds the new page", g.evaluate("caches.keys().then(async k => k.length === 1 && k[0].endsWith('2222222') && (await (await (await caches.open(k[0])).match('./')).text()).includes('?v=2222222'))"), g.evaluate("caches.keys()")); s.shutdown(); s.server_close()
     browser.close()
 print(f"{checks} checks passed")
