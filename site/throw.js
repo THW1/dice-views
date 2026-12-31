@@ -4,6 +4,8 @@
 //              or nudge a throw as it likes without touching the odds.
 //              Dice that lean or lie on others are normal (every second throw of ten dice). They get a
 //              small knock from below, as if someone taps the tray; if that fails, a new throw is made.
+//              Hits for the sound are read from sudden changes of speed. Rapier's contact events would name
+//              every touch, also those of a die rolling along.
 //              Rapier instead of cannon-es: cannon-es let 36 of 60 throws of ten dice shake for over 8 s
 //              and is not maintained. Rapier is loaded late because it is 1.6 MB.
 // Constraints: Lengths in cm, seconds, so gravity is 981. y points up, the viewer sits at +z.
@@ -18,6 +20,8 @@ const MAX_STEPS = 8 / STEP, REST_STEPS = 12;       // at rest = slow for 0.1 s
 const KNOCKS = 8, ATTEMPTS = 3;
 const ROUND = 0.06;                                // radius of the edges
 const FLAT = 3;                                    // degrees off that still count as lying flat
+const HARD = 25, HARDEST = 260;                    // cm/s changed within one step: quietest and loudest hit
+const HIT_GAP = 5;                                 // steps between two hits of the same die
 const PITCH = 2.9;                                 // distance of the dice in the hand
 
 let R;
@@ -84,13 +88,26 @@ function attempt(sides, tray, dir, force, rnd) {
   const slow = b => { const v = b.linvel(), a = b.angvel(); return Math.hypot(v.x, v.y, v.z) < 0.8 && Math.hypot(a.x, a.y, a.z) < 0.25; };
   const bad = (b, i) => topFace(shapes[i], rotation(b)).tilt > FLAT || b.translation().y > shapes[i].inner * 1.15;
 
-  const frames = [];
+  const frames = [], hits = [], before = all.map(b => b.linvel()), lastHit = all.map(() => -HIT_GAP);
+  const listen = n => {
+    const now = all.map(b => b.linvel()), jolt = now.map((v, i) => Math.hypot(v.x - before[i].x, v.y - before[i].y + G * STEP, v.z - before[i].z));
+    now.forEach((v, i) => {
+      before[i] = v;
+      if (jolt[i] < HARD || n - lastHit[i] < HIT_GAP) return;
+      lastHit[i] = n;
+      const p = all[i].translation(), near = 1.6;
+      const other = all.some((b, j) => { const q = b.translation(); return j !== i && jolt[j] >= HARD && Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z) < 2.7; });
+      const kind = other ? 'die' : Math.abs(p.x) > w / 2 - near || Math.abs(p.z) > l / 2 - near ? 'wood' : 'felt';
+      hits.push({ at: n + 1, kind, strength: Math.min(1, jolt[i] / HARDEST) });
+    });
+  };
   const record = () => { for (const b of all) { const p = b.translation(); frames.push(p.x, p.y, p.z, ...rotation(b)); } };
   record();
   let rest = 0, knocks = 0, ok = false;
   for (let n = 0; n < MAX_STEPS; n++) {
     world.step();
     record();
+    listen(n);
     rest = all.every(slow) ? rest + 1 : 0;
     if (rest < REST_STEPS) continue;
     const leaning = all.filter(bad);
@@ -104,19 +121,19 @@ function attempt(sides, tray, dir, force, rnd) {
     }
   }
   world.free();
-  return { ok, knocks, frames: new Float32Array(frames) };
+  return { ok, knocks, hits, frames: new Float32Array(frames) };
 }
 
 // sides: faces of each die in the tray. tray: { w, l }. dir: [x, z] of length 1. force: about 0.6 to 1.5.
 // Returns { step, count, frames } with 7 numbers per die and step (position, rotation), and `faces`:
-// the face each die ends on.
+// the face each die ends on. `hits` are the impacts in order: { at: step, kind: felt|wood|die, strength: 0..1 }.
 export function simulate(sides, tray, dir = [0, -1], force = 1, seed = Math.random() * 2 ** 32) {
   const rnd = numbers(seed), t0 = performance.now();
   let run, tries = 0;
   do run = attempt(sides, tray, dir, force, rnd); while (!run.ok && ++tries < ATTEMPTS);
   const count = run.frames.length / 7 / sides.length, last = (count - 1) * sides.length * 7;
   return {
-    step: STEP, count, frames: run.frames, ok: run.ok, knocks: run.knocks, ms: performance.now() - t0,
+    step: STEP, count, frames: run.frames, hits: run.hits, ok: run.ok, knocks: run.knocks, ms: performance.now() - t0,
     faces: sides.map((s, i) => topFace(SHAPES[s], run.frames.subarray(last + i * 7 + 3, last + i * 7 + 7)).face),
   };
 }

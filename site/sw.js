@@ -7,7 +7,7 @@
 // Invariants:  FILES lists every file the page loads; tools/test_texts.js compares it with site/.
 // === END CONTEXT ===
 const VERSION = '';
-const FILES = ['app.js', 'core.js', 'shake.js', 'shapes.js', 'texts.js', 'throw.js', 'tray.js', 'lang/de.js', 'lang/en.js', 'vendor/rapier.js', 'vendor/three.js'];
+const FILES = ['app.js', 'core.js', 'shake.js', 'shapes.js', 'sound.js', 'texts.js', 'throw.js', 'tray.js', 'lang/de.js', 'lang/en.js', 'vendor/rapier.js', 'vendor/three.js'];
 const PLAIN = ['./', 'icon.png', 'manifest.webmanifest'];
 const STORE = `dice-views-${VERSION}`;
 

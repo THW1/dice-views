@@ -5,19 +5,23 @@
 //              and text field both change `groups`.
 //              The sum appears only after the dice have come to rest, so it does not spoil the throw.
 //              A link fills in a throw but never rolls, so opening one has no effect of its own.
+//              Full screen is a remembered choice. Its panels close by themselves on every throw.
+//              The browser's own full screen is asked for on top where it exists, but not on iOS: the iPhone
+//              has none for pages, and on the iPad a flick down would leave it.
 //              The page must work without picture (no WebGL) and without physics (not loaded): the draw
 //              is the same, only the tumbling is missing.
 // Constraints: Motion access on iOS must be asked for directly in a tap, on every visit. If Shake was on
 //              last time, the first tap on Roll asks.
 // Invariants:  Changing the dice drops the last result and everything held (ids refer to the old throw).
 //              Stored data and links are read through core.parse; names are shown as plain text.
-// Related:     core.js (rules), throw.js (physics), tray.js (picture), shake.js, texts.js
+// Related:     core.js (rules), throw.js (physics), tray.js (picture), shake.js, sound.js, texts.js
 // Tests:       tools/test_page.py
 // === END CONTEXT ===
 import { SIDES, MAX_GROUPS, Problem, parse, format, hasRoom, draw, evaluate } from './core.js';
 import { loadPhysics, simulate } from './throw.js';
 import { Tray } from './tray.js';
 import { allowMotion, mustAsk, listen } from './shake.js';
+import { Sound } from './sound.js';
 import { LANGUAGES, language, setLanguage, t, manual } from './texts.js';
 
 const $ = id => document.getElementById(id);
@@ -43,6 +47,8 @@ function load() {
     last: list(raw?.last).filter(l => typeof l?.text === 'string' && Array.isArray(l.sums)).map(l => ({ text: l.text, sums: l.sums.map(Number) })).slice(0, MAX_LAST),
     text: readable(String(raw?.text)) ?? '1d20+1d4',
     shake: raw?.shake === true,
+    sound: raw?.sound === true,
+    full: raw?.full === true,
   };
 }
 const store = load();
@@ -54,6 +60,7 @@ let groups = parse(store.text), selected = 0;
 let dice = null;                             // the last throw, null before it
 let busy = false, message = null, note = null, ms = null;
 let tray = null, physics = null, stopListening = null, stopRattle = null;
+const sound = new Sound();
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 
 const name = sides => `d${sides}`;
@@ -100,7 +107,8 @@ const arranged = real => evaluate(groups, dice).flatMap(g => g.dice.map(d => (re
 
 async function roll({ dir = [0, -1], force = 1 } = {}) {
   if (busy) { if (tray) tray.skip = true; return; }
-  stopRattle?.(); stopRattle = null;         // Roll tapped in the middle of shaking
+  closePanels();
+  stopRattle?.(); stopRattle = null; sound.stop();     // Roll tapped in the middle of shaking
   if (!readText()) { preview(); return; }
   const held = dice?.filter(d => d.held) ?? [];
   if (dice && held.length === dice.length) { message = new Problem('allHeld'); show(); return; }
@@ -115,14 +123,14 @@ async function roll({ dir = [0, -1], force = 1 } = {}) {
       if (ready) {
         const run = simulate(tray.dice.filter(d => !d.held).map(d => d.body.sides), tray.arena(), dir, force);
         ms = run.ms;
-        await tray.play(run);
+        await tray.play(run, { onStart: seconds => sound.throw(run, seconds), onSkip: () => sound.stop() });
       }
     }
   } finally { busy = false; }
   const result = evaluate(groups, dice);
   store.last = [{ text: format(groups), sums: result.map(g => g.sum) }, ...store.last].slice(0, MAX_LAST);
   keep();
-  if (tray) { tray.set(arranged(true)); tray.place(); tray.wake(); }
+  if (tray) { tray.set(arranged(true)); if (still.matches || note) tray.place(); tray.wake(); }
   if (!note && store.last.length < 3) {      // a hint for the first throws; goes away, as it may cover dice
     note = 'shelf';
     setTimeout(() => { if (note === 'shelf') { note = null; $('note').hidden = true; } }, 4000);
@@ -146,9 +154,9 @@ function toggle(id, what) {
 
 function showResult() {
   const box = $('result');
-  if (busy || !dice) {
+  if (busy || stopRattle || !dice) {
     box.className = '';
-    box.replaceChildren(el('p', { className: 'soft', textContent: busy ? t('rolling') : format(groups) ? t('ready', { text: format(groups) }) : t('start') }));
+    box.replaceChildren(el('p', { className: 'soft', textContent: busy || stopRattle ? t('rolling') : format(groups) ? t('ready', { text: format(groups) }) : t('start') }));
     return;
   }
   const result = evaluate(groups, dice);
@@ -222,6 +230,9 @@ function showControls() {
   $('note').hidden = !note;
   $('note').textContent = note ? t(note) : '';
   $('shake').setAttribute('aria-pressed', !!stopListening);
+  $('sound').setAttribute('aria-pressed', store.sound);
+  $('now').textContent = format(groups) || t('start');
+  $('bottomGrip').setAttribute('aria-label', `${t('choose')}: ${format(groups)}`);
 }
 
 function showMessage() {
@@ -246,7 +257,7 @@ function showDialogs() {
   $('measured').textContent = ms === null ? '' : t('measured', { ms: Math.round(ms) });
 }
 
-function show() { showResult(); showControls(); showDialogs(); }
+function show() { showResult(); showControls(); showDialogs(); cover(); }
 
 function showTexts() {
   document.documentElement.lang = language();
@@ -263,8 +274,11 @@ function onShake({ type, force }) {
   if (type === 'start') {
     if (busy || document.querySelector('dialog[open]') || !readText() || (dice && dice.every(d => d.held))) return;
     document.activeElement?.blur();          // iOS offers "undo typing" on a shake while a field is active
+    closePanels();
+    const quiet = tray && !still.matches ? tray.rattle() : () => {};
+    sound.rattle(tray?.dice.filter(d => !d.held).length ?? 1);
+    stopRattle = () => { quiet(); sound.stop(); };
     note = null; show();
-    if (tray && !still.matches) stopRattle = tray.rattle(); else stopRattle = () => {};
   } else if (stopRattle) {
     stopRattle(); stopRattle = null;
     const a = (Math.random() - 0.5) * 1.2;
@@ -283,9 +297,70 @@ function tapRoll() {
   roll();
 }
 
+// --- full screen ---------------------------------------------------------------------------------
+
+const PANELS = [['top', 'topGrip'], ['bottom', 'bottomGrip']];
+function panel(id, open) {
+  for (const [other, grip] of PANELS) {
+    const now = other === id ? open : open ? false : $(other).classList.contains('open');     // one at a time
+    $(other).classList.toggle('open', now);
+    $(grip).setAttribute('aria-expanded', now);
+  }
+}
+function closePanels() { panel('top', false); panel('bottom', false); }
+
+// Tells the tray which strips the closed bars hide. An open panel covers more, but only for a moment.
+function cover() {
+  const box = $('result'), full = store.full;
+  box.classList.toggle('scrolls', box.scrollHeight > box.clientHeight + 1);
+  if (!tray || !full) return;
+  tray.setCover(box.offsetHeight + $('topGrip').offsetHeight + parseFloat(getComputedStyle($('top')).paddingTop),
+    $('bar').offsetHeight + parseFloat(getComputedStyle($('bottom')).paddingBottom));
+}
+
+function setFull(on, byTap) {
+  store.full = on; keep(); closePanels();
+  $('app').classList.toggle('full', on);
+  $('full').setAttribute('aria-pressed', on);
+  if (tray) { tray.full = on; if (!on) tray.setCover(0, 0); tray.resize(); }
+  if (byTap && !mustAsk()) {
+    if (on) document.documentElement.requestFullscreen?.().catch(() => {});
+    else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  }
+  show();
+}
+
+// A flick up or down on `e`; tapping still works. The click that ends a flick must not count as a tap.
+function flick(e, done) {
+  let from = null, last = -1e9;
+  e.addEventListener('pointerdown', p => { from = { x: p.clientX, y: p.clientY }; });
+  addEventListener('pointermove', p => {
+    if (!from || !store.full) return;
+    const dx = p.clientX - from.x, dy = p.clientY - from.y;
+    if (Math.abs(dy) < 18 || Math.abs(dy) < Math.abs(dx)) return;
+    from = null; last = performance.now(); done(dy > 0);
+  });
+  for (const end of ['pointerup', 'pointercancel']) addEventListener(end, () => { from = null; });
+  e.addEventListener('click', c => { if (performance.now() - last < 400) { c.stopPropagation(); c.preventDefault(); } }, true);
+}
+
 // --- start ---------------------------------------------------------------------------------------
 
-$('roll').onclick = tapRoll;
+$('roll').onclick = $('rollBar').onclick = tapRoll;
+$('full').onclick = () => setFull(!store.full, true);
+addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && store.full) setFull(false); });
+for (const [id, grip] of PANELS) $(grip).onclick = () => panel(id, !$(id).classList.contains('open'));
+for (const id of ['topGrip', 'result']) flick($(id), down => panel('top', down));
+flick($('bar'), down => panel('bottom', !down));
+addEventListener('keydown', e => { if (e.key === 'Escape') closePanels(); });
+$('sound').onclick = () => {
+  store.sound = sound.on = !store.sound; keep(); show();
+  if (!sound.on) { sound.stop(); return; }
+  sound.unlock();
+  sound.context?.resume().then(() => sound.throw({ hits: [{ at: 0, kind: 'die', strength: 0.8 }, { at: 1, kind: 'wood', strength: 0.7 }, { at: 2, kind: 'felt', strength: 0.7 }], count: 3 }, 0.24), () => {});
+};
+for (const type of ['pointerup', 'click', 'keydown']) addEventListener(type, () => sound.unlock(), true);
+addEventListener('visibilitychange', () => { if (document.hidden) sound.sleep(); }, true);
 $('text').oninput = () => readText(true);
 $('text').onchange = () => readText();
 $('text').onkeydown = e => { if (e.key === 'Enter') { e.currentTarget.blur(); tapRoll(); } };
@@ -313,10 +388,12 @@ addEventListener('hashchange', readLink);
 
 $('text').value = format(groups);
 try {
-  tray = new Tray($('tray'), { onTap: id => toggle(id, 'held'), onThrow: (dir, force) => roll({ dir, force }) });
+  tray = new Tray($('tray'), { onTap: id => { if (id) toggle(id, 'held'); else closePanels(); }, onThrow: (dir, force) => roll({ dir, force }) });
 } catch (e) { console.warn('No 3D picture:', e); note = 'noPicture'; }
 $('shake').hidden = !(typeof DeviceMotionEvent !== 'undefined' && isSecureContext && matchMedia('(pointer: coarse)').matches);
+sound.on = store.sound;
 showTexts(); preview(); readLink();
+if (store.full) setFull(true);
 if (store.shake && !$('shake').hidden && !mustAsk()) switchShake(true);
 // After the first picture, so the buttons do not wait for the download.
 physics = tray ? new Promise(done => { setTimeout(done, 50); }).then(loadPhysics).then(() => true, e => { console.warn('No physics:', e); return false; }) : Promise.resolve(false);

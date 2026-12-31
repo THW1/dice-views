@@ -1,6 +1,7 @@
 export default {
   name: 'English', language: 'Language',
   saved: 'Saved', last: 'Last', help: 'Help', close: 'Close', result: 'Result', dice: 'Dice',
+  full: 'Full screen', sound: 'Sound', menu: 'Menu', choose: 'Choose dice',
   roll: 'Roll', again: 'Roll again', shake: 'Shake', release: 'Release all',
   start: 'Pick dice and roll.', ready: 'Ready: {text}', rolling: 'Rolling…', loading: 'Loading the physics…',
   add: 'Add a {die}', less: 'Remove a {die}', keepAll: 'all', keepHigh: 'high', keepLow: 'low', keep: 'Which {die} count: {what}',
@@ -18,6 +19,8 @@ export default {
   manual: [
     ['Rolling', 'Tap the dice you need, then Roll. A swipe across the tray throws in that direction. A tap on the tray skips the tumbling.'],
     ['Shaking', 'On phones and tablets: switch on Shake, allow motion access if asked, and shake. The dice rattle and fly when you stop. How you swipe or shake never changes the result.'],
+    ['Full screen', 'The button with the four corners fills the screen with the tray. Flick the bar at the bottom up for the dice, the result at the top down for the menu, or tap the small handles. A swipe anywhere else throws. On the iPhone the browser bars disappear only if you add the page to the home screen and open it there.'],
+    ['Sound', 'The loudspeaker next to Roll switches the sound of the dice on or off. If the iPhone is silent, the dice are too.'],
     ['Holding', 'Tap a die in the tray to hold it. The next roll leaves it and throws the others. Tap it again to release it.'],
     ['Leaving out', 'Tap a number above the tray to leave it out of the sum. With a keyboard, H on a number holds the die.'],
     ['Groups', 'Each colour group has its own sum, for example attack and damage in one roll.'],

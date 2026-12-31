@@ -8,6 +8,8 @@
 //              Drawn only while something moves (wake), to spare the battery.
 // Constraints: Lengths in cm as in throw.js. three.js is reduced to the parts listed in tools/vendor.sh.
 // Invariants:  Ink and body of a group must differ clearly in lightness; the numbers are the result.
+//              In full screen the bars lie over the tray (`cover`). Dice may roll under them, but resting
+//              places and the shelf stay clear of them.
 //              Held dice lie on a shelf outside the part of the tray that is simulated.
 // Related:     throw.js (recording: 7 numbers per die and step), shapes.js (geometry).
 // Tests:       tools/test_page.py (browser)
@@ -149,7 +151,7 @@ const woodPicture = () => noise(256, (g, n) => {
 });
 
 export class Tray {
-  // onTap(id of the die), onThrow([x, z], force) after a swipe.
+  // onTap(id of the die, or null beside them), onThrow([x, z], force) after a swipe.
   constructor(canvas, { onTap, onThrow }) {
     this.canvas = canvas;
     this.renderer = new T.WebGLRenderer({ canvas, antialias: true });     // throws without WebGL
@@ -166,6 +168,8 @@ export class Tray {
     this.lamp.shadow.bias = -0.0008; this.lamp.shadow.normalBias = 0.03;
     this.scene.add(this.lamp, this.lamp.target);
     this.reflections();
+    this.cover = { top: 0, bottom: 0 };      // px of the picture under the bars
+    this.full = false;
     this.dice = [];                          // { id, body, mesh, group, held, counts }
     this.box = new T.Group();
     this.scene.add(this.box);
@@ -199,7 +203,7 @@ export class Tray {
 
   // Size of the tray for the shape of the screen; always the same area.
   fit() {
-    const aspect = Math.max(0.6, Math.min(2.2, this.camera.aspect * 1.04));
+    const aspect = Math.max(0.46, Math.min(2.2, this.camera.aspect * 1.04));
     this.size = { w: Math.sqrt(AREA * aspect), l: Math.sqrt(AREA / aspect) };
     const { w, l } = this.size, { wide, high } = RIM;
     for (const m of this.box.children) m.geometry.dispose();
@@ -220,7 +224,7 @@ export class Tray {
 
   // Camera steeply above, as near as the whole rim allows.
   aim() {
-    const { w, l } = this.size, x = w / 2 + RIM.wide, z = l / 2 + RIM.wide, dir = new T.Vector3(0, 1, 0.24).normalize();
+    const { w, l } = this.size, x = w / 2 + RIM.wide, z = l / 2 + RIM.wide, tilt = this.full ? 0.1 : 0.24, dir = new T.Vector3(0, 1, tilt).normalize();     // full screen: flatter, so the tray fills it
     this.camera.updateProjectionMatrix();
     const seen = (d, zc) => {
       this.camera.position.copy(dir).multiplyScalar(d); this.camera.position.z += zc;
@@ -255,9 +259,15 @@ export class Tray {
     return n ? Math.ceil(n / Math.floor(this.size.w / SHELF_PITCH)) * SHELF_PITCH + 0.2 : 0;
   }
 
+  // The covered strips at the far and near edge in cm.
+  covered() {
+    const h = this.canvas.parentElement.clientHeight || 1, cm = px => (px ? Math.max(0, px / h * (this.size.l + 2 * RIM.wide) - RIM.wide) : 0);
+    return { far: cm(this.cover.top), near: cm(this.cover.bottom) };
+  }
+
   // Resting places: rows per group in the middle, held dice on the shelf at the near edge.
   places() {
-    const { w, l } = this.size, shelf = this.shelfDepth(), free = l - shelf;
+    const { w, l } = this.size, shelf = this.shelfDepth(), { far, near } = this.covered(), free = l - shelf - far - near;
     const loose = this.dice.filter(d => !d.held), groups = [...new Set(loose.map(d => d.group))].map(g => loose.filter(d => d.group === g));
     let k = LARGEST, rows;
     for (;; k *= 0.94) {
@@ -267,15 +277,22 @@ export class Tray {
     }
     const out = new Map(), pitch = PITCH * k;
     const put = (d, x, z, s) => out.set(d, { p: new T.Vector3(x, SHAPES[d.body.sides].inner * s, z), q: readable(d.body.sides, d.body.number), s });
-    rows.forEach((row, r) => row.forEach((d, i) => put(d, (i - (row.length - 1) / 2) * pitch, -shelf / 2 + (r - (rows.length - 1) / 2) * pitch, k)));
+    rows.forEach((row, r) => row.forEach((d, i) => put(d, (i - (row.length - 1) / 2) * pitch, (far - near - shelf) / 2 + (r - (rows.length - 1) / 2) * pitch, k)));
     const held = this.dice.filter(d => d.held), per = Math.floor(w / SHELF_PITCH);
-    held.forEach((d, i) => put(d, (i % per - (Math.min(per, held.length - Math.floor(i / per) * per) - 1) / 2) * SHELF_PITCH, l / 2 - (Math.floor(i / per) + 0.5) * SHELF_PITCH, SHELF_SCALE));
+    held.forEach((d, i) => put(d, (i % per - (Math.min(per, held.length - Math.floor(i / per) * per) - 1) / 2) * SHELF_PITCH, l / 2 - near - (Math.floor(i / per) + 0.5) * SHELF_PITCH, SHELF_SCALE));
     return out;
   }
   place() { for (const [d, to] of this.places()) { d.mesh.position.copy(to.p); d.mesh.quaternion.copy(to.q); d.mesh.scale.setScalar(to.s); } }
 
   // Part of the tray that is free for throwing, for throw.js.
-  arena() { return { w: this.size.w, l: this.size.l - this.shelfDepth() }; }
+  arena() { return { w: this.size.w, l: this.size.l - this.taken() }; }
+  taken() { const shelf = this.shelfDepth(); return shelf && shelf + this.covered().near; }
+
+  setCover(top, bottom) {
+    if (top === this.cover.top && bottom === this.cover.bottom) return;
+    this.cover = { top, bottom };
+    if (!this.moving && !this.rattling) this.lineUp(0.2);
+  }
 
   // Moves dice from where they are to `goal` within `seconds`.
   glide(goal, seconds) {
@@ -289,8 +306,9 @@ export class Tray {
   lineUp(seconds = LINE_UP) { return this.glide(this.places(), seconds); }
 
   // Plays a recording for the loose dice, then lines everything up. A tap skips it.
-  async play(recording) {
-    const loose = this.dice.filter(d => !d.held), n = loose.length, shift = -this.shelfDepth() / 2, { frames, count, step } = recording;
+  // onStart(seconds) comes when the dice leave the hand, onSkip() if a tap cuts it short.
+  async play(recording, { onStart, onSkip } = {}) {
+    const loose = this.dice.filter(d => !d.held), n = loose.length, shift = -this.taken() / 2, { frames, count, step } = recording;
     const turns = loose.map((d, i) => {
       const all = turnsTo(SHAPES[d.body.sides], d.body.number, recording.faces[i]);
       return turnOf(all[Math.floor(Math.random() * all.length)]);
@@ -307,9 +325,11 @@ export class Tray {
     loose.forEach((d, i) => { const s = pose(0, i); goal.set(d, { p: s.p.clone(), q: s.q.clone(), s: 1 }); });
     await this.glide(goal, PICK_UP);
     const real = (count - 1) * step, seconds = Math.min(LONGEST, real / SPEED);
+    onStart?.(seconds);
     await this.animate(seconds, x => loose.forEach((d, i) => { const s = pose(x * (count - 1), i); d.mesh.position.copy(s.p); d.mesh.quaternion.copy(s.q); }));
     if (!this.skip) await this.animate(0.25, () => {});
     const quick = this.skip;
+    if (quick) onSkip?.();
     this.skip = false;                       // a tap skips the throw, not later movements
     await this.lineUp(quick ? 0.15 : LINE_UP);
   }
@@ -376,7 +396,12 @@ export class Tray {
       const r = c.getBoundingClientRect();
       ray.setFromCamera(new T.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), this.camera);
       const hit = ray.intersectObjects(this.dice.map(d => d.mesh))[0];
-      if (hit) onTap(this.dice.find(d => d.mesh === hit.object).id);
+      onTap(hit ? this.dice.find(d => d.mesh === hit.object).id : null);
     });
+    // Safari turns a swipe from the left or right edge into "back"; in full screen that edge is tray.
+    c.addEventListener('touchstart', e => {
+      const x = e.touches[0].clientX;
+      if (this.full && (x < 24 || x > innerWidth - 24)) e.preventDefault();
+    }, { passive: false });
   }
 }

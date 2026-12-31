@@ -22,7 +22,7 @@ test('every text used exists', () => {
   for (const key of used) assert.ok(key in LANGUAGES.en, key);
 });
 test('the manual names the buttons as they are', () => {
-  for (const l of Object.values(LANGUAGES)) for (const key of ['roll', 'shake']) assert.ok(JSON.stringify(l.manual).includes(l[key]), l[key]);
+  for (const l of Object.values(LANGUAGES)) for (const key of ['roll', 'shake', 'full', 'sound']) assert.ok(JSON.stringify(l.manual).includes(l[key]), l[key]);
 });
 test('the offline list has every script', () => {
   const list = [...read('sw.js').match(/FILES = \[(.*?)\]/)[1].matchAll(/'([^']+)'/g)].map(m => m[1]).sort();

@@ -28,7 +28,7 @@ SPY = """async () => {
   const { Tray } = await import('./tray.js'), { SHAPES, topFace } = await import('./shapes.js');
   window.rests = [];
   const line = Tray.prototype.lineUp, play = Tray.prototype.play, rattle = Tray.prototype.rattle;
-  Tray.prototype.play = async function (r) { window.tray = this; this.playing = true; window.recording = r; await play.call(this, r); this.playing = false; };
+  Tray.prototype.play = async function (r, o) { window.tray = this; this.playing = true; window.recording = r; await play.call(this, r, o); this.playing = false; };
   Tray.prototype.rattle = function () { window.rattled = (window.rattled ?? 0) + 1; return rattle.call(this); };
   Tray.prototype.lineUp = function (s) {
     if (this.playing) window.rests.push(this.dice.filter(d => !d.held).map(d => {
@@ -121,7 +121,7 @@ with sync_playwright() as p:
     ok("one tap throws a saved one", numbers(g)[0][0][0] == "d20" and g.input_value("#text") == "1d20+7")
     g.click("#openLast"); ok("last throws", 5 < g.locator("#lastList li").count() <= 20 and "1d20+7" in g.locator("#lastList li").first.inner_text()); g.click("#lastDialog [data-close]")
     g.reload(); ok("remembered after reload", g.input_value("#text") == "1d20+7" and g.locator("#quick button").count() == 1)
-    g.click("#openHelp"); ok("manual", g.locator("#manual h3").count() == 9); g.select_option("#lang", "de"); shot(g, "8-help")
+    g.click("#openHelp"); ok("manual", g.locator("#manual h3").count() == 11); g.select_option("#lang", "de"); shot(g, "8-help")
     ok("German", "Schütteln" in g.inner_text("#manual")); g.click("#helpDialog [data-close]"); ok("German button", g.inner_text("#roll") == "Würfeln")
     ok("no errors on the page", not g.errors, g.errors)
 
@@ -130,8 +130,9 @@ with sync_playwright() as p:
       while (performance.now() - t0 < 1400) { const t = (performance.now() - t0) / 1000, x = t < 1 ? 25 * Math.sin(25 * t) : 0;
         dispatchEvent(new DeviceMotionEvent('devicemotion', { acceleration: { x, y: 0, z: 0 }, accelerationIncludingGravity: { x, y: 9.8, z: 0 } }));
         await new Promise(r => setTimeout(r, 16)); } }"""
-    g = page(); g.click("#shake"); g.wait_for_selector("#shake[aria-pressed=true]", timeout=3000); ok("shake is on", True)
-    g.evaluate(SHAKE); done(g); ok("shaking rattles and throws", g.evaluate("rattled") == 1 and len(numbers(g)[0]) == 2)
+    g = page(); roll(g); g.click("#shake"); g.wait_for_selector("#shake[aria-pressed=true]", timeout=3000); ok("shake is on", True)
+    g.evaluate("""() => { window.during = []; const o = new MutationObserver(() => window.during.push(!!document.querySelector('.sum'))); o.observe(document.querySelector('#result'), { childList: true }); }""")
+    g.evaluate(SHAKE); ok("the old sum is gone while rattling", g.evaluate("during.length > 0 && !during[0]")); done(g); ok("shaking rattles and throws", g.evaluate("rattled") == 1 and len(numbers(g)[0]) == 2)
     g = page(); g.evaluate("window.starts = 0; const add = window.addEventListener; window.addEventListener = function (t, ...a) { if (t === 'devicemotion') starts++; return add.call(this, t, ...a); }; document.querySelector('#shake').click(); document.querySelector('#shake').click();"); g.wait_for_timeout(200)
     ok("a double tap listens once", g.evaluate("starts") == 1, g.evaluate("starts"))
     g = page(); g.click("#shake"); g.wait_for_timeout(1900); ok("no sensor is noticed", "sensor" in g.inner_text("#note") and g.get_attribute("#shake", "aria-pressed") == "false")
@@ -139,6 +140,49 @@ with sync_playwright() as p:
     g = page(script=ASK % "denied"); g.click("#shake"); g.wait_for_timeout(200); ok("refused access is explained", "refused" in g.inner_text("#note"))
     g = page(script=ASK % "granted"); g.click("#shake"); g.wait_for_selector("#shake[aria-pressed=true]", timeout=3000); g.evaluate(SHAKE); done(g); g.reload(); g.wait_for_timeout(300)
     ok("iOS: not asked without a tap", g.evaluate("asked") == 0); g.click("#roll"); ok("iOS: asked again at the first roll", g.evaluate("asked") == 1)
+
+    # --- full screen -------------------------------------------------------------------------------
+    def drag(g, x0, y0, x1, y1):
+        g.mouse.move(x0, y0); g.mouse.down(); g.mouse.move((x0 + x1) / 2, (y0 + y1) / 2); g.mouse.move(x1, y1); g.mouse.up(); g.wait_for_timeout(150)
+    opened = lambda g: g.evaluate("[...document.querySelectorAll('.open')].map(e => e.id).join()")
+    middle = lambda g, s: (lambda b: (b["x"] + b["width"] / 2, b["y"] + b["height"] / 2))(g.locator(s).first.bounding_box())
+    g = page(393, 760, "#5d6;2d8", script=ASK % "granted"); small = g.locator("#view").bounding_box(); g.click("#full"); g.wait_for_timeout(500); large = g.locator("#view").bounding_box()
+    ok("the tray fills the page", large["width"] == 393 and large["height"] == 760 and small["height"] < 400)
+    g.click("#rollBar"); done(g); g.wait_for_timeout(700); shot(g, "10-full")
+    clear = """() => { const top = document.querySelector('#top').getBoundingClientRect().bottom, low = document.querySelector('#bottom').getBoundingClientRect().top;
+      return tray.dice.every(d => { const p = tray.screenPosition(d.id); return p.y > top + 8 && p.y < low - 8; }); }"""
+    ok("resting dice are clear of the bars", g.evaluate(clear))
+    x, y = middle(g, "#bottomGrip"); drag(g, x, y, x, y - 90); ok("flick up opens the dice", opened(g) == "bottom"); shot(g, "11-dice")
+    x, y = middle(g, "#bottomGrip"); drag(g, x, y, x, y + 60); ok("flick down closes them", opened(g) == "")
+    x, y = middle(g, "#topGrip"); drag(g, x, y, x, y + 80); ok("flick down opens the menu", opened(g) == "top"); shot(g, "12-menu")
+    x, y = middle(g, "#topGrip"); drag(g, x, y, x, y - 60); ok("flick up closes it", opened(g) == "")
+    before = numbers(g); x, y = middle(g, "#result .numbers button"); drag(g, x, y, x, y + 80)
+    ok("a flick on a number opens the menu and leaves the number", opened(g) == "top" and numbers(g) == before)
+    g.click("#bottomGrip"); ok("one panel at a time, by tap", opened(g) == "bottom"); g.keyboard.press("Escape"); ok("Escape closes", opened(g) == "")
+    for i in range(2):
+        at = g.evaluate("i => tray.screenPosition(tray.dice.filter(d => !d.held)[0].id)", i); g.mouse.click(at["x"], at["y"]); g.wait_for_timeout(900)
+    ok("held dice lie above the bar", [n[2] for r in numbers(g) for n in r].count("held") == 2 and g.evaluate(clear)); shot(g, "13-full-held")
+    g.click("#bottomGrip"); drag(g, 200, 250, 200, 120); ok("a swipe on the tray throws and closes the panel", opened(g) == "" and g.query_selector(".sum") is None); done(g); g.wait_for_timeout(700)
+    ok("dice ended on their values in full screen", all(d["want"] == d["shown"] for r in g.evaluate("rests") for d in r))
+    g.reload(); g.wait_for_timeout(400); ok("full screen is remembered", g.evaluate("document.querySelector('#app').classList.contains('full')"))
+    g.click("#topGrip"); g.click("#full"); g.wait_for_timeout(300); ok("and can be left", g.locator("#view").bounding_box()["height"] < 400 and g.is_visible("#controls")); ok("no errors in full screen", not g.errors, g.errors)
+    for w, h in ((320, 568), (852, 393), (1280, 800)):
+        g = page(w, h, "#30d6", phone=w < 1000, script=ASK % "granted"); g.click("#full"); g.wait_for_timeout(300); g.click("#rollBar"); done(g); g.wait_for_timeout(900); shot(g, f"14-full-{w}")
+        ok(f"30 dice clear of the bars at {w} x {h}", fits(g) and g.evaluate(clear))
+        g.click("#bottomGrip"); ok("dice panel fits", g.evaluate("document.querySelector('#bottom').getBoundingClientRect().top >= 0 && (r => r.bottom <= innerHeight)(document.querySelector('#roll').getBoundingClientRect())")); shot(g, f"15-dice-{w}")
+
+    # --- sound ---------------------------------------------------------------------------------------
+    EAR = """window.heard = []; window.cut = 0; const start = AudioBufferSourceNode.prototype.start, stop = AudioBufferSourceNode.prototype.stop;
+      AudioBufferSourceNode.prototype.start = function (t) { heard.push(t - this.context.currentTime); return start.call(this, t); };
+      AudioBufferSourceNode.prototype.stop = function () { cut++; return stop.call(this); };"""
+    g = page(script=EAR); roll(g); ok("silent unless switched on", g.evaluate("heard.length") == 0)
+    g.click("#sound"); g.wait_for_timeout(400); ok("sample when switched on", g.evaluate("heard.length") == 3)
+    g.evaluate("heard.length = 0"); roll(g)
+    ok("one sound per hit, within the throw", g.evaluate("heard.length === recording.hits.length && Math.max(...heard) <= Math.min(3.6, recording.count / 120 / 0.55) + 0.05"), g.evaluate("[heard.length, recording.hits.length]"))
+    g.evaluate("cut = heard.length = 0; recording.hits = []"); g.click("#roll"); g.evaluate("(async () => { while (!(tray.playing && heard.length > 0 && recording.hits.length > 0)) await new Promise(r => setTimeout(r, 20)); })()"); x, y = middle(g, "#view"); g.mouse.click(x, y); done(g)
+    ok("skipping cuts the sound", g.evaluate("cut") > 0)
+    g.evaluate("heard.length = 0"); g.click("#shake"); g.wait_for_selector("#shake[aria-pressed=true]"); g.evaluate(SHAKE); done(g); ok("rattling sounds", g.evaluate("heard.length > recording.hits.length + 5"), g.evaluate("heard.length"))
+    g.reload(); ok("sound is remembered", g.get_attribute("#sound", "aria-pressed") == "true"); roll(g); ok("and sounds after the first tap", g.evaluate("heard.length") > 0); ok("no errors with sound", not g.errors, g.errors)
 
     # --- links, sizes, missing parts ---------------------------------------------------------------
     g = page(link="#2d20kh1+1d4+5;2d6"); ok("link fills in but does not roll", g.input_value("#text") == "2d20kh1+1d4+5; 2d6" and not g.query_selector(".sum"))
