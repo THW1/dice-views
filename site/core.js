@@ -8,11 +8,11 @@
 //              Exploding dice (d6!): each die that shows its highest value throws one more like it, and so on.
 //              A die and those it set off form a chain that is kept, dropped, held and left out as one; for
 //              "keep highest" its total counts (Savage Worlds needs that; Roll20 compares single dice).
+//              The switch belongs to a kind of die in the notation, not to the whole app: attack and damage in
+//              one throw often follow different rules. The button in app.js sets it for a whole group.
 //              Own dice are written [Name]; `own` in a term or die is the die of the set in use (sets.js). Their value
 //              is the side drawn; what it is worth or shows stands in own.faces. They neither explode nor take
 //              "keep": there is no highest symbol.
-//              The switch belongs to a kind of die in the notation, not to the whole app: attack and damage in
-//              one throw often follow different rules. The button in app.js sets it for a whole group.
 // Invariants:  Values of a die are 0-based faces only in shapes.js; here they are what counts (1..sides).
 //              A die left out by hand is ignored before keep highest/lowest is applied.
 // Tests:       node --test tools/test_core.js, tools/test_sets.js
@@ -22,7 +22,12 @@ import { same } from './sets.js';
 export const SIDES = [4, 6, 8, 10, 12, 20, 100];
 export const MAX_BODIES = 30;              // dice in the tray; tested up to here, see throw.js
 export const MAX_GROUPS = 4;
-export const MAX_THROWN = 60;              // bodies incl. those set off; 30d4! would pass it about once in 100,000 throws
+// CTX: Most bodies in the tray, incl. those set off. The dice of earlier waves wait on the shelf, so this limit
+//      also keeps room for the next wave: with 59 waiting, 3.1 cm of depth remain in the worst shape of tray, and
+//      the largest die needs 2.8. 30d4! would pass 60 about once in 100,000 throws.
+// Depends: site/tray.js::shelfDepth, site/tray.js::arena
+// Invariant: raising it needs a larger tray or a denser shelf.
+export const MAX_THROWN = 60;
 const MAX_MOD = 999;
 
 // An error for the user: key and values of a text in lang/*.js, put into words by app.js.
@@ -94,7 +99,7 @@ const eachDie = (groups, make) => groups.flatMap((g, group) => g.terms.flatMap((
 
 // CTX: The id (group.term.number) is how a die is recognised across throws. A die set off by another has one
 //      number more; `chain` is the id of the first one, `wave` says in which throw it flies (0 = the first).
-// Used-by: site/app.js::toggle, site/app.js::roll, site/tray.js::set
+// Used-by: site/app.js::toggle, site/app.js::playWaves, site/tray.js::set
 // Invariant: same written throw, same ids in the same order; else held dice change their value or their mesh.
 // New dice for a throw. `held` are dice of the last throw that stay; they must come from the same groups.
 export function draw(groups, held = [], next) {

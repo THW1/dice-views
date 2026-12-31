@@ -7,7 +7,7 @@
 #              Own dice: DRAWS fixes the values drawn, so that the counted symbols are known.
 #              The offline check runs on a copy with versions filled in, as the deployment does.
 # Constraints: pip install playwright pillow; uses installed Chrome (CHROME=/path) with software WebGL, so it is slow.
-# Limitations: No Safari.
+# Limitations: No Safari. One habit of the iPad is imitated (FLAT: text measured without depth below the line).
 # Tests:       python3 tools/test_page.py [screenshot folder]
 # === END CONTEXT ===
 import functools, http.server, os, re, shutil, sys, tempfile, threading, base64, json

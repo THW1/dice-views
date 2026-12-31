@@ -24,7 +24,7 @@ Each value is drawn first with `crypto.getRandomValues()`, without favouring low
 No build step: serve `site/` with any web server, for example `python3 -m http.server -d site`.
 
 ```
-npm test                              rules, shapes, physics, shaking, sounds, looks, texts
+npm test                              rules, own dice, shapes, physics, shaking, sounds, looks, texts
 python3 tools/test_page.py shots/     whole page in Chrome (needs Playwright), some minutes
 tools/vendor.sh                       fetch three.js and Rapier again
 ```

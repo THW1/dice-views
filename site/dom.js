@@ -1,5 +1,5 @@
 // === CONTEXT ===
-// Purpose:     The one helper for making page elements, shared by app.js and editor.js.
+// Purpose:     Helpers for page elements and for copying links, shared by app.js and editor.js.
 // Invariants:  Texts go in as text, never as HTML; names and symbols may come from strangers.
 // === END CONTEXT ===
 export function el(tag, props = {}, ...children) {

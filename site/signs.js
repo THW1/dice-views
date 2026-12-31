@@ -9,6 +9,7 @@
 //              and people may type any.
 // Constraints: Browsers that hide canvas contents against tracking give nonsense back; then the measure
 //              touches the border or finds nothing, and the symbol is drawn as the font has it.
+// Limitations: The d4 stays hard to read: three small symbols on every side.
 // Used-by:     site/tray.js::numbersPicture, site/app.js::rows, site/editor.js::shape
 // Tests:       tools/test_page.py
 // === END CONTEXT ===
@@ -69,7 +70,9 @@ export function drawSide(g, { s, v }, font, h, room) {
   return { half: (signs[0]?.m?.h ?? 0.7) / 2 * px, wide: wide * px };
 }
 
-// The same for the page: an element with the symbol, sized and moved against the text around it.
+// CTX: The same for the page: an element with the symbol, sized and moved against the text around it.
+// Depends: site/index.html:.sign
+// Invariant: .sign names the font PAGE in weight 700; with another one ♥ came out clearly too large.
 export function sign(symbol) {
   const text = show(symbol), e = document.createElement('i'), m = measure(text, PAGE);
   e.className = 'sign'; e.textContent = text;

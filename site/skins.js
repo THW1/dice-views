@@ -7,7 +7,7 @@
 //              license or load, and they work offline.
 //              Shape, size and behaviour of dice and tray are no part of a skin: every skin throws alike.
 //              Runes of the dungeon are chosen among those without use as extremist symbols.
-// Constraints: Colours as #rrggbb, because page colours get an opacity appended (site/app.js::useSkin).
+// Constraints: Colours as #rrggbb, because page colours get an opacity appended (site/app.js::pageColours).
 //              No three.js in here, so that the file can be tested without a browser.
 // Invariants:  dice.groups and page.groups have four entries in the same order (gold, red ... of Classic).
 //              Ink on body: contrast of 4.5 or more; the numbers are the result.

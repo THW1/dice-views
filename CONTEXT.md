@@ -8,12 +8,12 @@ Static page on GitHub Pages, no build step, nothing is sent anywhere. Decisions 
 ## Layout (load-bearing files only)
 ```
 site/index.html      page, styles, security policy
-site/app.js          state, controls, one throw from tap to sum, full screen
+site/app.js          state, controls, storage, links, one throw from tap to sum, full screen
 site/core.js         rules: written throws, drawing values, keep, sums (no browser code)
 site/sets.js         own dice: checks, packed form for storage, file and link (no browser code)
 site/signs.js        draws symbols evenly, on the dice and in the page
 site/editor.js       dialog with the designer of own dice
-site/dom.js          helper for page elements
+site/dom.js          helpers for page elements and copying links
 site/shapes.js       geometry and numbering of the dice (no browser code)
 site/throw.js        physics: computes a whole throw as a recording
 site/tray.js         picture: tray, dice, playing a recording
@@ -28,8 +28,9 @@ tools/test_page.py   whole page in Chrome, run by hand
 ```
 
 ## Flow
-1. Buttons, text field, saved throw or link change `groups` in app.js, always by way of the written throw.
-   Terms with own dice point to the dice of the set in use (app.js::tidyGroups).
+1. Buttons change `groups` in app.js directly; text field, saved throw and link go through core.js::parse.
+   Terms with own dice point to the dice of the set in use (app.js::tidyGroups). A set from a file or link is
+   checked by sets.js::readSet and shown by editor.js::offer before it is added.
 2. Roll, swipe (tray.js) or shake (shake.js) call app.js::roll.
 3. core.js::draw draws all values, also those of dice set off by exploding ones.
 4. app.js::playWaves, once per wave of exploding dice (normally one): throw.js::simulate computes the motion without
@@ -44,6 +45,7 @@ Only links that the imports do not show:
 - site/core.js::draw → site/app.js::toggle, site/app.js::playWaves, site/tray.js::set: id, chain and wave of the dice
 - site/editor.js::setView → site/app.js::tidyGroups: the designer changes the dice that throws point to, in place
 - site/sets.js::pack, site/sets.js::readSet: form of stored sets, files and links in the hands of users; version 1 must stay readable
+- site/core.js::MAX_THROWN → site/tray.js::shelfDepth: the limit leaves just enough depth for the last wave
 - site/signs.js::sign → site/index.html: class sign must name the font that signs.js measures
 - site/app.js::keep → site/app.js::takeOver: several tabs share one storage
 - site/app.js::cover → site/tray.js::setFrame, site/tray.js::setPanel: heights in px of the bars in site/index.html
@@ -66,11 +68,13 @@ A push to main publishes if the automatic tests pass. If only the deploy step fa
 ## Conventions
 - Plain ES modules, no framework. Import paths in single quotes with `./` and `.js` (the deployment relies on it)
 - Lengths in cm, y up, viewer at +z; px only in site/index.html, app.js::cover and tray.js::setFrame, tray.js::setPanel
-- Errors for the user are core.js::Problem with a text key; every text exists in all languages
+- Errors for the user are core.js::Problem with a text key (sets.js::BadSet for sets); every text exists in all languages
 - A new look = one object in site/skins.js::SKINS plus its name in all languages; sizes and behaviour stay the same
 - A new file in site/ also goes into FILES in site/sw.js (tested)
 
 ## Known limitations
 - Hops with many dice, accepted: header of site/throw.js
 - Shake thresholds: header of site/shake.js
+- Two tabs in use at once: block at site/app.js::takeOver; refused storage: header of site/app.js
+- Digits as symbols, names of colours: header of site/editor.js; symbols on the d4: header of site/signs.js
 - No test in Safari: header of tools/test_page.py

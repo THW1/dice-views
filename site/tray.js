@@ -11,7 +11,7 @@
 // Invariants:  In full screen the whole tray with its rim lies between the two bars (`frame`), so no die
 //              ever rolls out of sight. The bars let the table with its ornaments shine through.
 //              An open dice panel (`panel`) hides the near part for a while; resting dice move out of its way.
-//              Held dice lie on a shelf outside the part of the tray that is simulated.
+//              Held dice, and those of earlier waves, lie on a shelf outside the part of the tray that is simulated.
 // Related:     throw.js (recording: 7 numbers per die and step), shapes.js (geometry), skins.js (looks),
 //              sets.js (sides of own dice; their colour goes before the colour of the group), signs.js (their symbols).
 // Tests:       tools/test_page.py (browser)
@@ -114,7 +114,7 @@ function numbersPicture({ sides, style, own }, { body, ink }, { font, texture },
   return t;
 }
 
-// Things made once per skin. Shapes of the dice stay when the skin changes.
+// Things made once: shapes for good, looks per skin, pictures of dice per skin and as long as they are few.
 const shapes = new Map(), looks = new Map(), pictures = new Map();
 const KEPT = 30;                             // pictures of dice; beyond that the unused go: phones allow a page little canvas memory
 const once = (cache, key, make) => { if (!cache.has(key)) cache.set(key, make()); return cache.get(key); };

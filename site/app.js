@@ -2,7 +2,8 @@
 // Purpose:     State and controls of Dice Views: which dice, one throw from tap to sum, holding,
 //              saved and last throws, shaking, full screen, choice of the look, the own dice in use.
 // Decisions:   The written throw is the single form in which a throw is saved, linked and shown; buttons
-//              and text field both change `groups`.
+//              and text field both change `groups`. A throw with own dice also needs its set: saved throws hold the
+//              name of the set, links the whole set.
 //              The sum appears only after the dice have come to rest, so it does not spoil the throw.
 //              A link fills in a throw but never rolls, so opening one has no effect of its own.
 //              Full screen is a remembered choice. Its panels close by themselves on every throw.
@@ -15,6 +16,7 @@
 // Invariants:  Changing the dice drops the last result and everything held (ids refer to the old throw).
 //              Stored data and links are read through core.parse and sets.readSet; names are shown as plain text.
 // Related:     sets.js and editor.js (own dice), core.js (rules), throw.js (physics), tray.js (picture), shake.js, sound.js, skins.js, texts.js
+// Limitations: If the browser refuses to store data, nobody is told; everything holds until the page is closed.
 // Tests:       tools/test_page.py
 // === END CONTEXT ===
 import { SIDES, MAX_GROUPS, Problem, parse, format, hasRoom, draw, display, evaluate } from './core.js';
@@ -56,7 +58,7 @@ function load() {
   };
 }
 // CTX: What visitors have stored under KEY (and links they have sent) must stay readable by later versions.
-// Depends: site/core.js::parse, site/core.js::format
+// Depends: site/core.js::parse, site/core.js::format, site/sets.js::pack, site/sets.js::readSet
 // Invariant: a change of the notation keeps the old one readable; entries that cannot be read are dropped silently.
 const store = load();
 function keep() {
@@ -123,7 +125,8 @@ const editor = new Editor($('ownDialog'), store.sets, {
 });
 // CTX: Each tab writes everything it knows. Without this an old tab would undo a set designed in another one.
 // Depends: site/app.js::load, site/app.js::keep
-// Invariant: not during a throw or while the designer is open; both hold on to the dice of the sets.
+// Invariant: not during a throw or while the designer is open; both hold on to the dice of the sets. What another
+//            tab stores in that time is lost with the next keep(); accepted, as it takes two tabs in use at once.
 function takeOver() {
   let now = null;
   try { now = localStorage.getItem(KEY); } catch { return; }

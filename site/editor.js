@@ -8,7 +8,9 @@
 // Constraints: Typing must not rebuild the elements: on leaving a field that would swallow the tap that took the
 //              focus (see app.js::readText). Text fields therefore change the data and single texts only.
 //              The number has buttons because the number keyboard of the iPhone has no minus.
-// Related:     sets.js (rules and form), app.js (keeps the sets, throws)
+// Related:     sets.js (rules and form), signs.js (symbols), app.js (keeps the sets, throws)
+// Limitations: Digits typed as symbols are dropped without a hint (sets.js says why they are none).
+//              Screen readers hear the colours as numbers, not by name.
 // Tests:       tools/test_page.py
 // === END CONTEXT ===
 import { SHAPES, MAX_DICE, MAX_SETS, MAX_SET_NAME, MAX_NAME, PALETTE, COLOURS, BadSet, symbolsOf, dieName, setName, same, freeName, blank, faceText, inkFor, pack, readFile, encode, equal } from './sets.js';

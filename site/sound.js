@@ -9,7 +9,8 @@
 //              After the page was in the background, Safari can stay silent although it says "running"
 //              (WebKit bug 291892); so the context is thrown away then and made anew at the next tap.
 //              On iPhones the silent switch is respected on purpose (no audioSession "playback").
-// Invariants:  All hits of a throw are planned at its start; stop() must cancel them when a throw is skipped.
+// Invariants:  All hits of a throw (with exploding dice: of each wave) are planned at its start; stop() must cancel
+//              them when it is skipped.
 // Tests:       node --test tools/test_sound.js; tools/test_page.py
 // === END CONTEXT ===
 

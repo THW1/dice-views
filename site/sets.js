@@ -11,9 +11,9 @@
 // Constraints: Phones show some symbols as coloured emoji. show() asks for the text form where Unicode has
 //              one; the palette holds only symbols whose usual form is text (tested).
 // Invariants:  Files and links come from strangers: everything goes through readSet(), which keeps known
-//              fields only and refuses invisible and direction-changing characters.
+//              fields only. A wrong form is refused; invisible and direction-changing characters are dropped.
 //              Names never contain [ ] ; ~ because written throws and links are cut there.
-// Used-by:     core.js (notation, counting), tray.js (picture), editor.js, app.js
+// Used-by:     core.js (notation), signs.js and tray.js (picture), editor.js, app.js
 // Tests:       node --test tools/test_sets.js
 // === END CONTEXT ===
 export const SHAPES = [4, 6, 8, 10, 12, 20];

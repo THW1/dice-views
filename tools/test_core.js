@@ -1,5 +1,5 @@
 // === CONTEXT ===
-// Purpose:     Tests of the rules: written throws, draw, keep, left out, held, sums.
+// Purpose:     Tests of the rules: written throws, draw, keep, left out, held, exploding, sums.
 // Decisions:   The draw is tested with a fixed number source, plus one even-spread test with a limit so
 //              wide that chance fails a build about once in a million runs.
 // === END CONTEXT ===
